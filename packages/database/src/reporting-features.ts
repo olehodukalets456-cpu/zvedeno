@@ -82,3 +82,17 @@ export const creativeWeeklySnapshots = pgTable("creative_weekly_snapshots", {
   index("creative_weekly_snapshots_project_week_idx").on(table.projectId, table.weekStart),
   index("creative_weekly_snapshots_asset_idx").on(table.mediaAssetId)
 ]);
+
+export const publicReportShares = pgTable("public_report_shares", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+  viewCount: integer("view_count").default(0).notNull(),
+  ...timestamps
+}, (table) => [
+  uniqueIndex("public_report_shares_token_hash_uidx").on(table.tokenHash),
+  index("public_report_shares_project_idx").on(table.projectId, table.revokedAt)
+]);
