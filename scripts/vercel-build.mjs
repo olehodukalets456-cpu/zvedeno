@@ -35,5 +35,6 @@ run("node scripts/patch-meta-complete-metrics.mjs");
 run("node scripts/patch-client-report-experience.mjs");
 run("node scripts/patch-traftarget-domain.mjs");
 run("node scripts/patch-runtime-redirect-origin.mjs");
+run("node scripts/patch-public-report-sharing.mjs");
 run("npx -y pnpm@9.15.9 --filter @zvedeno/database exec drizzle-kit push --force");
 run("npx -y pnpm@9.15.9 --filter @zvedeno/web build");
