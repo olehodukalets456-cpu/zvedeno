@@ -10,7 +10,7 @@ function patchFile(path, transform) {
   console.log(`Migrated production origin in ${path}`);
 }
 
-const runtimeOriginHelper = `function runtimeOrigin(request) {\n  if (process.env.VERCEL_ENV === "production") return "${PROD_ORIGIN}";\n  return request?.nextUrl?.origin ?? process.env.APP_URL ?? "http://localhost:3000";\n}\n\n`;
+const runtimeOriginHelper = `function runtimeOrigin(request: NextRequest | undefined) {\n  if (process.env.VERCEL_ENV === "production") return "${PROD_ORIGIN}";\n  return request?.nextUrl?.origin ?? process.env.APP_URL ?? "http://localhost:3000";\n}\n\n`;
 
 patchFile("apps/web/app/setup/page.tsx", (source) =>
   source.replace('  "META_REDIRECT_URI",\n', "")
