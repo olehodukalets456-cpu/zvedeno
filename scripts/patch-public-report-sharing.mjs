@@ -8,10 +8,11 @@ function patchProjectAnalyticsV2() {
     return;
   }
 
-  source = source.replace(
-    'import type { ProjectAIReport } from "../../lib/project-ai";\n',
-    'import type { ProjectAIReport } from "../../lib/project-ai";\nimport { ShareReportButton } from "./analytics/share-report-button";\n'
-  );
+  if (!source.includes('import { ShareReportButton } from "./analytics/share-report-button";')) {
+    const propsMarker = "type ProjectAnalyticsV2Props = {";
+    if (!source.includes(propsMarker)) throw new Error("Public report patch: Analytics V2 props marker not found");
+    source = source.replace(propsMarker, `import { ShareReportButton } from "./analytics/share-report-button";\n\n${propsMarker}`);
+  }
 
   source = source.replace(
     `type ProjectAnalyticsV2Props = {\n  projectId: string;\n  query: Record<string, string | string[] | undefined>;\n};`,
