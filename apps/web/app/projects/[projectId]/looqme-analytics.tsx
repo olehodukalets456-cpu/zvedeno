@@ -229,9 +229,10 @@ export async function LooqmeAnalytics({projectId,query}:Props){
     // Never add Google campaign, ad, keyword, and search-term reports together.
     const tree=pivot(filtered,dims);
     const columnStyle:CSSProperties={
-      gridTemplateColumns:Array.from({length:Math.max(dims.length,1)},(_,i)=>i===0?"minmax(235px,1.6fr)":"minmax(190px,1.15fr)").concat(
-        METRICS.map(()=>"minmax(90px,.7fr)")
-      ).join(" "),
+      gridTemplateColumns:[
+        ...Array.from<string>({length:Math.max(dims.length,1)},(_,i)=>i===0?"minmax(235px,1.6fr)":"minmax(190px,1.15fr)"),
+        ...METRICS.map(()=>"minmax(90px,.7fr)")
+      ].join(" "),
       minWidth:Math.max(1040,Math.max(dims.length,1)*215+7*102)+"px"
     };
     const status=googleStatus.rows[0];
