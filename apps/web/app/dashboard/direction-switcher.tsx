@@ -21,6 +21,9 @@ export function DirectionSwitcher({options,selected}:Props){
     if(!valid.length)return;
     const params=new URLSearchParams(searchParams.toString());
     params.set("projects",valid.join(","));
+    // Switching directions starts with the correct project-first grouping.
+    // Users can still customize grouping afterwards.
+    for(const name of ["group1","group2","group3"])params.delete(name);
     // The same dashboard route remains mounted; Next.js replaces the results.
     startTransition(()=>router.replace("/dashboard?"+params.toString(),{scroll:false}));
   }
