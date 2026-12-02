@@ -6,7 +6,7 @@ import { canManageWorkspace, currentWorkspaceUser } from "../../../../../lib/aut
 type RouteContext = { params: Promise<{ projectId: string }> };
 
 function redirectUrl(path: string): URL {
-  return new URL(path, process.env.APP_URL ?? "https://etarget.site");
+  return new URL(path, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {

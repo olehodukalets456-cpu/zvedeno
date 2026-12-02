@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import {
   adAccounts,
   createDatabase,
@@ -46,8 +46,13 @@ async function readJson<T>(response: Response, label: string): Promise<T> {
   return payload as T;
 }
 
-function appUrl(path: string, params: Record<string, string> = {}) {
-  const url = new URL(path, process.env.APP_URL ?? "http://localhost:3000");
+function runtimeOrigin(request: NextRequest | undefined) {
+  const origin = process.env.APP_URL ?? request?.nextUrl?.origin ?? "http://localhost:3000";
+  return origin.endsWith("/") ? origin.slice(0, -1) : origin;
+}
+
+function appUrl(request: NextRequest, path: string, params: Record<string, string> = {}) {
+  const url = new URL(path, runtimeOrigin(request));
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   return url;
 }
@@ -68,14 +73,14 @@ async function fetchAllAdAccounts(version: string, accessToken: string): Promise
   return accounts;
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const version = process.env.META_GRAPH_API_VERSION;
   const appId = process.env.META_APP_ID;
   const appSecret = process.env.META_APP_SECRET;
   const accessToken = process.env.META_SYSTEM_USER_TOKEN;
 
   if (!version || !appId || !appSecret || !accessToken || !process.env.TOKEN_ENCRYPTION_KEY) {
-    return NextResponse.redirect(appUrl("/setup", { error: "meta_system_user_not_configured" }));
+    return NextResponse.redirect(appUrl(request, "/setup", { error: "meta_system_user_not_configured" }));
   }
 
   const { db, pool } = createDatabase();
@@ -190,14 +195,14 @@ export async function GET() {
         });
     }
 
-    return NextResponse.redirect(appUrl("/setup/accounts", {
+    return NextResponse.redirect(appUrl(request, "/setup/accounts", {
       meta: "connected",
       accounts: String(accountList.length),
       mode: expiresAt ? "system_user_expiring" : "system_user_permanent"
     }));
   } catch (error) {
     console.error("Meta system user connection failed", error);
-    return NextResponse.redirect(appUrl("/setup", { error: "meta_system_user_failed" }));
+    return NextResponse.redirect(appUrl(request, "/setup", { error: "meta_system_user_failed" }));
   } finally {
     await pool.end();
   }

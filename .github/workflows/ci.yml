@@ -25,20 +25,15 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
-      - name: Test LOOQME shared-account classification
-        run: node --experimental-strip-types --test tests/looqme-routing.test.mjs
-      - name: Test source-independent marketing pivot
-        run: node --experimental-strip-types --test tests/unified-pivot.test.mjs
+      - name: Unit tests
+        run: node --experimental-strip-types --test tests/*.test.mjs
       - name: Check classification, sync engine and worker
         run: |
           pnpm --filter @zvedeno/classification typecheck
           pnpm --filter @zvedeno/reporting typecheck
           pnpm --filter @zvedeno/sync-engine typecheck
           pnpm --filter @zvedeno/worker typecheck
-      - name: Validate the actual patched Next.js build
-        # The web app is intentionally transformed by scripts/vercel-build.mjs.
-        # Typechecking raw web sources BEFORE those patches reports unrelated
-        # errors; use the identical release pipeline to validate final output.
+      - name: Validate the production Next.js build (deterministic, no source patches)
         env:
           APP_URL: https://ci.example.invalid
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci

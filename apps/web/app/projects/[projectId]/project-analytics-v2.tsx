@@ -17,14 +17,18 @@ import {
   GroupingBuilder,
   type AnalyticsDatePreset
 } from "./analytics/analytics-controls";
-import type { ProjectAIReport } from "../../lib/project-ai";
+import type { ProjectAIReport } from "../../../lib/project-ai";
 import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
 import { notFound, redirect } from "next/navigation";
 import { LooqmeAnalytics } from "./looqme-analytics";
 
+import { ShareReportButton } from "./analytics/share-report-button";
+
 type ProjectAnalyticsV2Props = {
   projectId: string;
   query: Record<string, string | string[] | undefined>;
+  publicMode?: boolean;
+  publicBasePath?: string;
 };
 
 type DimensionKey = "offer" | "campaign" | "creative" | "funnel" | "account" | "date" | "month";
@@ -266,15 +270,15 @@ function reportTabs(report: ProjectAIReport | null, config: Record<string, unkno
   const unique = Array.from(new Map(candidates.map((item) => [item.key, item])).values());
   const defaultGroups = (report?.defaultGroups ?? ["creative", "funnel"]).filter(isDimension);
   const groups = defaultGroups.length ? defaultGroups : ["creative", "funnel"] as DimensionKey[];
-  const tabs = unique.map((item) => ({ key: item.key.toLocaleLowerCase("en-US"), label: item.label, offer: item.key, groups, sort: "results" as const, order: "desc" as const }));
+  const tabs: ReportTab[] = unique.map((item) => ({ key: item.key.toLocaleLowerCase("en-US"), label: item.label, offer: item.key, groups, sort: "results", order: "desc" }));
   tabs.push({ key: "all", label: "Усі напрями", offer: "", groups: unique.length > 1 ? ["offer", "creative", "funnel"] : groups, sort: "spend", order: "desc" });
   return tabs;
 }
 
-function tabHref(projectId: string, tab: ReportTab, range: { key: DatePresetKey; from: string; to: string }): string {
+function tabHref(basePath: string, tab: ReportTab, range: { key: DatePresetKey; from: string; to: string }): string {
   const params = new URLSearchParams({ report: tab.key, range: range.key, from: range.from, to: range.to, offer: tab.offer, account: "", sort: tab.sort, order: tab.order });
   GROUP_OPTIONS.forEach((_, index) => params.set(`group${index + 1}`, tab.groups[index] ?? ""));
-  return `/projects/${projectId}/analytics?${params.toString()}`;
+  return `${basePath}?${params.toString()}`;
 }
 
 function displayMediaUrl(value: string | null): string | null {
@@ -399,7 +403,7 @@ function TreeView({ node, groups, currency, sort, order, style }: { node: TreeNo
   </details>;
 }
 
-export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV2Props) {
+export async function ProjectAnalyticsV2({ projectId, query, publicMode = false, publicBasePath }: ProjectAnalyticsV2Props) {
   const actor = await currentWorkspaceUser();
   if (!actor) notFound();
   const { db, pool } = createDatabase();
@@ -491,15 +495,16 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
     const currency = project.currency ?? "USD";
     const customPresets = presets.map((preset) => preset.value === "custom" ? { ...preset, from: range.from, to: range.to } : preset);
     const resetTab = tabs.find((tab) => tab.key === (isLooqme ? "overview" : "all")) ?? activeTab;
+    const analyticsBasePath = publicMode ? (publicBasePath ?? "/") : `/projects/${project.id}/analytics`;
 
     return <main className={`trackerPage ${isLooqme ? "looqmeLiveTracker" : "aiShell aiAnalyticsPage"}`}>
       <div className="aiAmbient" aria-hidden="true"><i /><i /><i /></div>
       <header className="trackerHeader">
-        <div className="trackerTitle"><span>ID: {project.id.slice(0, 8).toUpperCase()}</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · AI REPORT</strong></div>
-        <div className="trackerHeaderActions"><Link className="trackerButton trackerButtonGhost" href={`/projects/${project.id}`}>До проєкту</Link><form action={`/api/projects/${project.id}/sync`} method="post"><button className="trackerButton trackerButtonGreen" type="submit">Оновити</button></form></div>
+        <div className="trackerTitle">{publicMode ? <><span>PUBLIC REPORT</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · REPORT</strong></> : <><span>ID: {project.id.slice(0, 8).toUpperCase()}</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · AI REPORT</strong></>}</div>
+        <div className="trackerHeaderActions">{publicMode ? <span className="trackerButton trackerButtonGhost" style={{ cursor: "default" }}>Тільки перегляд</span> : <>{!project.slug.startsWith("looqme-") && <ShareReportButton projectId={project.id} />}<Link className="trackerButton trackerButtonGhost" href={`/projects/${project.id}`}>До проєкту</Link><form action={`/api/projects/${project.id}/sync`} method="post"><button className="trackerButton trackerButtonGreen" type="submit">Оновити</button></form></>}</div>
       </header>
 
-      <nav className="savedReports" aria-label="Звіти проєкту"><span className="savedReportsLabel">Звіти</span>{tabs.map((tab) => <Link className={`savedReportLink ${activeTab.key === tab.key ? "isActive" : ""}`} href={tabHref(project.id, tab, range)} key={tab.key}>{tab.label}</Link>)}</nav>
+      <nav className="savedReports" aria-label="Звіти проєкту"><span className="savedReportsLabel">Звіти</span>{tabs.map((tab) => <Link className={`savedReportLink ${activeTab.key === tab.key ? "isActive" : ""}`} href={tabHref(analyticsBasePath, tab, range)} key={tab.key}>{tab.label}</Link>)}</nav>
 
       <form className="trackerControls" method="get">
         <div className="trackerControlRow trackerControlRowPrimary">
@@ -513,11 +518,11 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
           <label className="trackerField"><span>Сортування</span><select name="sort" defaultValue={sort}>{SORT_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
           <label className="trackerField"><span>Порядок</span><select name="order" defaultValue={order}><option value="desc">За спаданням</option><option value="asc">За зростанням</option></select></label>
           <button className="trackerButton trackerButtonGreen trackerApplyButton" type="submit">Застосувати</button>
-          <Link className="trackerButton trackerButtonGhost trackerResetButton" href={tabHref(project.id, resetTab, range)}>Скинути</Link>
+          <Link className="trackerButton trackerButtonGhost trackerResetButton" href={tabHref(analyticsBasePath, resetTab, range)}>Скинути</Link>
         </div>
       </form>
 
-      <div className="trackerStatusBar"><span>Звіт: <strong>{activeTab.label}</strong></span><span>Креативів: <strong>{new Set(filtered.map((row) => row.creativeName)).size}</strong></span><span>Денних фактів: <strong>{filtered.length}</strong></span><span>Період: <strong>{range.from} — {range.to}</strong></span>{!isLooqme && <span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>}<span>Групування: <strong>{groups.length ? groups.map(dimensionLabel).join(" → ") : "тільки total"}</strong></span></div>
+      <div className="trackerStatusBar"><span>Звіт: <strong>{activeTab.label}</strong></span><span>Креативів: <strong>{new Set(filtered.map((row) => row.creativeName)).size}</strong></span><span>Денних фактів: <strong>{filtered.length}</strong></span><span>Період: <strong>{range.from} — {range.to}</strong></span>{!publicMode && !isLooqme && <span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>}<span>Групування: <strong>{groups.length ? groups.map(dimensionLabel).join(" → ") : "тільки total"}</strong></span></div>
 
       <section className="trackerTreePanel" key={groups.join("|") || "total"}>
         <div className="trackerTreeHeader trackerTreeRow" style={style}>{(groups.length ? groups : [null]).map((group, index) => <span className="trackerDimensionHeader" key={group ?? index}>{group ? dimensionLabel(group) : "Звіт"}</span>)}<span>Спенд</span><span>Покази</span><span>Кліки</span><span>Результати</span><span>CTR</span><span>CPC</span><span>CPA</span></div>

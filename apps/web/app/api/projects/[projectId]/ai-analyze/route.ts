@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { analyzeProjectReport, LEGACY_DMND_PROJECT_ID } from "../../../../../lib/project-ai";
 
 function appUrl(path: string): URL {
-  return new URL(path, process.env.APP_URL ?? "http://localhost:3000");
+  return new URL(path, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 export async function POST(

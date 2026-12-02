@@ -10,7 +10,7 @@ type RouteContext = { params: Promise<{ projectId: string }> };
 type AnswerValue = string | string[] | boolean;
 
 function redirectUrl(path: string): URL {
-  return new URL(path, process.env.APP_URL ?? "https://etarget.site");
+  return new URL(path, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {

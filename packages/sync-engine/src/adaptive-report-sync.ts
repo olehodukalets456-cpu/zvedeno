@@ -12,6 +12,18 @@ import {
 } from "@zvedeno/database";
 import type { AdaptiveReportBlueprint, ReportGranularity } from "@zvedeno/shared";
 import {
+  CLIENT_DASHBOARD_TITLE,
+  CLIENT_SYNC_TITLE,
+  buildClientMetricColumns,
+  clientDashboardRequests,
+  clientDashboardValues,
+  clientEntityTableValues,
+  clientSheetLayoutRequests,
+  clientSheetTitle,
+  clientTableRequests,
+  clientTrendValues
+} from "./client-report-layout";
+import {
   ensureGoogleReportTabs,
   googleSheetsBatchUpdate,
   googleValuesBatchUpdate,
@@ -21,6 +33,13 @@ import {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Cell = string | number | boolean | null;
 type MetricBag = Record<string, string | number | boolean | null>;
+
+type SpreadsheetWithCharts = Omit<GoogleSpreadsheet, "sheets"> & {
+  sheets?: Array<{
+    properties?: { sheetId?: number; title?: string; gridProperties?: { rowCount?: number } };
+    charts?: Array<{ chartId?: number }>;
+  }>;
+};
 
 type InsightRow = {
   factKey: string;
@@ -168,37 +187,154 @@ function totalsForRows(rows: InsightRow[], resultMetric: string | null, revenueM
   }, { spend: 0, impressions: 0, reach: 0, clicks: 0, results: 0, revenue: 0 });
 }
 
-function metricColumns(totals: Totals): Cell[] {
-  return [
-    rounded(totals.spend),
-    Math.round(totals.impressions),
-    Math.round(totals.reach),
-    percent(safeDivide(totals.impressions, totals.reach)),
-    Math.round(totals.clicks),
-    Math.round(totals.results * 100) / 100,
-    rounded(totals.revenue),
-    rounded(safeDivide(totals.revenue, totals.spend)),
-    rounded(safeDivide(totals.spend, totals.results)),
-    rounded(safeDivide(totals.spend, totals.impressions, 1000)),
-    rounded(safeDivide(totals.spend, totals.clicks)),
-    percent(safeDivide(totals.clicks, totals.impressions, 100))
-  ];
+type ReportMetricDefinition = {
+  key: string;
+  label: string;
+  value: (totals: Totals) => Cell;
+  dashboardValue: (totals: Totals, currency: string) => Cell;
+};
+
+const REPORT_METRIC_DEFINITIONS: Record<string, ReportMetricDefinition> = {
+  spend: {
+    key: "spend",
+    label: "Витрати",
+    value: (totals) => rounded(totals.spend),
+    dashboardValue: (totals, currency) => `${rounded(totals.spend)} ${currency}`
+  },
+  impressions: {
+    key: "impressions",
+    label: "Покази",
+    value: (totals) => Math.round(totals.impressions),
+    dashboardValue: (totals) => Math.round(totals.impressions)
+  },
+  reach: {
+    key: "reach",
+    label: "Охоплення",
+    value: (totals) => Math.round(totals.reach),
+    dashboardValue: (totals) => Math.round(totals.reach)
+  },
+  "derived.frequency": {
+    key: "derived.frequency",
+    label: "Частота",
+    value: (totals) => percent(safeDivide(totals.impressions, totals.reach)),
+    dashboardValue: (totals) => percent(safeDivide(totals.impressions, totals.reach))
+  },
+  inline_link_clicks: {
+    key: "inline_link_clicks",
+    label: "Кліки",
+    value: (totals) => Math.round(totals.clicks),
+    dashboardValue: (totals) => Math.round(totals.clicks)
+  },
+  "business.result": {
+    key: "business.result",
+    label: "Результат",
+    value: (totals) => Math.round(totals.results * 100) / 100,
+    dashboardValue: (totals) => Math.round(totals.results * 100) / 100
+  },
+  "business.revenue": {
+    key: "business.revenue",
+    label: "Дохід",
+    value: (totals) => rounded(totals.revenue),
+    dashboardValue: (totals, currency) => `${rounded(totals.revenue)} ${currency}`
+  },
+  "derived.roas": {
+    key: "derived.roas",
+    label: "ROAS",
+    value: (totals) => rounded(safeDivide(totals.revenue, totals.spend)),
+    dashboardValue: (totals) => rounded(safeDivide(totals.revenue, totals.spend))
+  },
+  "derived.cpa": {
+    key: "derived.cpa",
+    label: "CPA",
+    value: (totals) => rounded(safeDivide(totals.spend, totals.results)),
+    dashboardValue: (totals, currency) => {
+      const value = rounded(safeDivide(totals.spend, totals.results));
+      return value === "—" ? value : `${value} ${currency}`;
+    }
+  },
+  "derived.cpm": {
+    key: "derived.cpm",
+    label: "CPM",
+    value: (totals) => rounded(safeDivide(totals.spend, totals.impressions, 1000)),
+    dashboardValue: (totals, currency) => {
+      const value = rounded(safeDivide(totals.spend, totals.impressions, 1000));
+      return value === "—" ? value : `${value} ${currency}`;
+    }
+  },
+  "derived.cpc": {
+    key: "derived.cpc",
+    label: "CPC",
+    value: (totals) => rounded(safeDivide(totals.spend, totals.clicks)),
+    dashboardValue: (totals, currency) => {
+      const value = rounded(safeDivide(totals.spend, totals.clicks));
+      return value === "—" ? value : `${value} ${currency}`;
+    }
+  },
+  "derived.ctr": {
+    key: "derived.ctr",
+    label: "CTR, %",
+    value: (totals) => percent(safeDivide(totals.clicks, totals.impressions, 100)),
+    dashboardValue: (totals) => {
+      const value = percent(safeDivide(totals.clicks, totals.impressions, 100));
+      return value === "—" ? value : `${value}%`;
+    }
+  }
+};
+
+const REPORT_METRIC_ALIASES: Record<string, string> = {
+  clicks: "inline_link_clicks",
+  frequency: "derived.frequency",
+  results: "business.result",
+  revenue: "business.revenue",
+  roas: "derived.roas",
+  cpa: "derived.cpa",
+  cpm: "derived.cpm",
+  cpc: "derived.cpc",
+  ctr: "derived.ctr"
+};
+
+function selectedResultLabel(metric: string | null): string {
+  const key = String(metric ?? "").toLowerCase();
+  if (key.includes("purchase")) return "Покупки";
+  if (key.includes("lead")) return "Ліди";
+  if (key.includes("registration")) return "Реєстрації";
+  if (key.includes("messaging") || key.includes("conversation")) return "Переписки";
+  if (key.includes("landing_page_view")) return "Перегляди лендінгу";
+  if (key.includes("link_click")) return "Кліки";
+  return "Результат";
 }
 
-const METRIC_HEADERS = [
-  "Витрати",
-  "Покази",
-  "Охоплення",
-  "Частота",
-  "Кліки",
-  "Результат",
-  "Дохід",
-  "ROAS",
-  "CPA",
-  "CPM",
-  "CPC",
-  "CTR, %"
-];
+function resolveReportMetrics(
+  blueprint: AdaptiveReportBlueprint,
+  revenueMetric: string | null,
+  resultMetric: string | null
+): ReportMetricDefinition[] {
+  const source = blueprint.primaryMetrics.length > 0
+    ? blueprint.primaryMetrics
+    : ["spend", "business.result", "derived.cpa"];
+  const seen = new Set<string>();
+  const metrics: ReportMetricDefinition[] = [];
+  for (const requested of source) {
+    const key = REPORT_METRIC_ALIASES[requested] ?? requested;
+    if ((!revenueMetric && (key === "business.revenue" || key === "derived.roas")) || seen.has(key)) continue;
+    const definition = REPORT_METRIC_DEFINITIONS[key];
+    if (!definition) continue;
+    seen.add(key);
+    metrics.push(key === "business.result" ? { ...definition, label: selectedResultLabel(resultMetric) } : definition);
+  }
+  if (metrics.length === 0) {
+    return [REPORT_METRIC_DEFINITIONS.spend!, REPORT_METRIC_DEFINITIONS["business.result"]!, REPORT_METRIC_DEFINITIONS["derived.cpa"]!];
+  }
+  return metrics;
+}
+
+function metricColumns(totals: Totals, metrics: ReportMetricDefinition[]): Cell[] {
+  return metrics.map((metric) => metric.value(totals));
+}
+
+function metricHeaders(metrics: ReportMetricDefinition[]): string[] {
+  return metrics.map((metric) => metric.label);
+}
 
 function weekStart(date: string): string {
   const value = new Date(`${date}T00:00:00.000Z`);
@@ -270,15 +406,11 @@ function chartMetadataUrl(spreadsheetId: string): string {
   return url.toString();
 }
 
-async function spreadsheetWithCharts(accessToken: string, spreadsheetId: string): Promise<GoogleSpreadsheet & {
-  sheets?: Array<{ properties?: { sheetId?: number; title?: string; gridProperties?: { rowCount?: number } }; charts?: Array<{ chartId?: number }> }>;
-}> {
+async function spreadsheetWithCharts(accessToken: string, spreadsheetId: string): Promise<SpreadsheetWithCharts> {
   const response = await fetch(chartMetadataUrl(spreadsheetId), {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" }
   });
-  const payload = await response.json() as GoogleSpreadsheet & {
-    sheets?: Array<{ properties?: { sheetId?: number; title?: string; gridProperties?: { rowCount?: number } }; charts?: Array<{ chartId?: number }> }>;
-  };
+  const payload = await response.json() as SpreadsheetWithCharts;
   if (!response.ok) throw new Error(`Google spreadsheet metadata failed: ${response.status} ${JSON.stringify(payload)}`);
   return payload;
 }
@@ -347,15 +479,35 @@ function genericTableRequests(sheetId: number, columns: number, rows: number): u
   ];
 }
 
+function chartSeries(
+  sheetId: number,
+  dataEnd: number,
+  columnIndex: number,
+  targetAxis: "LEFT_AXIS" | "RIGHT_AXIS" = "LEFT_AXIS"
+): Record<string, unknown> {
+  return {
+    series: {
+      sourceRange: {
+        sources: [{ sheetId, startRowIndex: 0, endRowIndex: dataEnd, startColumnIndex: columnIndex, endColumnIndex: columnIndex + 1 }]
+      }
+    },
+    targetAxis
+  };
+}
+
 function dashboardRequests(input: {
   dashboardId: number;
   trendId?: number;
   trendRows: number;
+  trendMetrics: ReportMetricDefinition[];
   oldChartIds: number[];
   includeCharts: boolean;
 }): unknown[] {
   const requests: unknown[] = input.oldChartIds.map((objectId) => ({ deleteEmbeddedObject: { objectId } }));
   requests.push(
+    {
+      unmergeCells: { range: { sheetId: input.dashboardId, startRowIndex: 0, endRowIndex: 2, startColumnIndex: 0, endColumnIndex: 12 } }
+    },
     {
       mergeCells: { range: { sheetId: input.dashboardId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 12 }, mergeType: "MERGE_ALL" }
     },
@@ -411,59 +563,72 @@ function dashboardRequests(input: {
     }
   );
 
-  if (input.includeCharts && input.trendId !== undefined && input.trendRows > 1) {
-    const dataEnd = input.trendRows;
-    requests.push(
-      {
-        addChart: {
-          chart: {
-            spec: {
-              title: "Витрати та дохід",
-              basicChart: {
-                chartType: "LINE",
-                legendPosition: "BOTTOM_LEGEND",
-                headerCount: 1,
-                axis: [
-                  { position: "BOTTOM_AXIS", title: "Період" },
-                  { position: "LEFT_AXIS", title: "Значення" }
-                ],
-                domains: [{ domain: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 1, endRowIndex: dataEnd, startColumnIndex: 0, endColumnIndex: 1 }] } } }],
-                series: [
-                  { series: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 0, endRowIndex: dataEnd, startColumnIndex: 1, endColumnIndex: 2 }] } }, targetAxis: "LEFT_AXIS" },
-                  { series: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 0, endRowIndex: dataEnd, startColumnIndex: 7, endColumnIndex: 8 }] } }, targetAxis: "LEFT_AXIS" }
-                ]
-              }
-            },
-            position: { overlayPosition: { anchorCell: { sheetId: input.dashboardId, rowIndex: 7, columnIndex: 0 }, widthPixels: 760, heightPixels: 330 } }
-          }
-        }
-      },
-      {
-        addChart: {
-          chart: {
-            spec: {
-              title: "Результат і ROAS",
-              basicChart: {
-                chartType: "LINE",
-                legendPosition: "BOTTOM_LEGEND",
-                headerCount: 1,
-                axis: [
-                  { position: "BOTTOM_AXIS", title: "Період" },
-                  { position: "LEFT_AXIS", title: "Результат" },
-                  { position: "RIGHT_AXIS", title: "ROAS" }
-                ],
-                domains: [{ domain: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 1, endRowIndex: dataEnd, startColumnIndex: 0, endColumnIndex: 1 }] } } }],
-                series: [
-                  { series: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 0, endRowIndex: dataEnd, startColumnIndex: 6, endColumnIndex: 7 }] } }, targetAxis: "LEFT_AXIS" },
-                  { series: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 0, endRowIndex: dataEnd, startColumnIndex: 8, endColumnIndex: 9 }] } }, targetAxis: "RIGHT_AXIS" }
-                ]
-              }
-            },
-            position: { overlayPosition: { anchorCell: { sheetId: input.dashboardId, rowIndex: 7, columnIndex: 8 }, widthPixels: 650, heightPixels: 330 } }
-          }
+  if (!input.includeCharts || input.trendId === undefined || input.trendRows <= 1) return requests;
+
+  const metricColumn = (key: string): number | null => {
+    const index = input.trendMetrics.findIndex((metric) => metric.key === key);
+    return index >= 0 ? index + 1 : null;
+  };
+  const dataEnd = input.trendRows;
+  const spendColumn = metricColumn("spend");
+  const revenueColumn = metricColumn("business.revenue");
+  const resultColumn = metricColumn("business.result");
+  const roasColumn = metricColumn("derived.roas");
+
+  const financialSeries: Record<string, unknown>[] = [];
+  if (spendColumn !== null) financialSeries.push(chartSeries(input.trendId, dataEnd, spendColumn));
+  if (revenueColumn !== null) financialSeries.push(chartSeries(input.trendId, dataEnd, revenueColumn));
+  if (financialSeries.length > 0) {
+    requests.push({
+      addChart: {
+        chart: {
+          spec: {
+            title: revenueColumn !== null ? "Витрати та дохід" : "Динаміка витрат",
+            basicChart: {
+              chartType: "LINE",
+              legendPosition: "BOTTOM_LEGEND",
+              headerCount: 1,
+              axis: [
+                { position: "BOTTOM_AXIS", title: "Період" },
+                { position: "LEFT_AXIS", title: "Значення" }
+              ],
+              domains: [{ domain: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 1, endRowIndex: dataEnd, startColumnIndex: 0, endColumnIndex: 1 }] } } }],
+              series: financialSeries
+            }
+          },
+          position: { overlayPosition: { anchorCell: { sheetId: input.dashboardId, rowIndex: 7, columnIndex: 0 }, widthPixels: 760, heightPixels: 330 } }
         }
       }
-    );
+    });
+  }
+
+  const performanceSeries: Record<string, unknown>[] = [];
+  if (resultColumn !== null) performanceSeries.push(chartSeries(input.trendId, dataEnd, resultColumn));
+  if (roasColumn !== null) performanceSeries.push(chartSeries(input.trendId, dataEnd, roasColumn, "RIGHT_AXIS"));
+  if (performanceSeries.length > 0) {
+    const axes: Record<string, unknown>[] = [
+      { position: "BOTTOM_AXIS", title: "Період" },
+      { position: "LEFT_AXIS", title: "Результат" }
+    ];
+    if (roasColumn !== null) axes.push({ position: "RIGHT_AXIS", title: "ROAS" });
+    requests.push({
+      addChart: {
+        chart: {
+          spec: {
+            title: roasColumn !== null ? "Результат і ROAS" : "Динаміка результату",
+            basicChart: {
+              chartType: "LINE",
+              legendPosition: "BOTTOM_LEGEND",
+              headerCount: 1,
+              axis: axes,
+              domains: [{ domain: { sourceRange: { sources: [{ sheetId: input.trendId, startRowIndex: 1, endRowIndex: dataEnd, startColumnIndex: 0, endColumnIndex: 1 }] } } }],
+              series: performanceSeries
+            }
+          },
+          position: { overlayPosition: { anchorCell: { sheetId: input.dashboardId, rowIndex: 7, columnIndex: 8 }, widthPixels: 650, heightPixels: 330 } }
+        }
+      }
+    });
   }
   return requests;
 }
@@ -472,37 +637,63 @@ function previewFormula(url: string): string {
   return url ? `=IFERROR(IMAGE("${url.replace(/"/g, '""')}",4,100,100),"")` : "";
 }
 
-function dashboardValues(projectName: string, blueprint: AdaptiveReportBlueprint, totals: Totals, currency: string): Cell[][] {
+function dashboardValues(
+  projectName: string,
+  blueprint: AdaptiveReportBlueprint,
+  totals: Totals,
+  currency: string,
+  metrics: ReportMetricDefinition[]
+): Cell[][] {
+  const kpis = metrics.slice(0, 6);
+  const labels: Cell[] = [];
+  const values: Cell[] = [];
+  for (const metric of kpis) {
+    labels.push(metric.label, "");
+    values.push(metric.dashboardValue(totals, currency), "");
+  }
+  while (labels.length < 12) labels.push("");
+  while (values.length < 12) values.push("");
   return [
     [`${projectName} · ${blueprint.title}`],
     [`${blueprint.description} · оновлено ${new Date().toLocaleString("uk-UA")}`],
     [],
-    ["Витрати", "", "Результат", "", "Дохід", "", "ROAS", "", "CPA", "", "CTR", ""],
-    [`${rounded(totals.spend)} ${currency}`, "", rounded(totals.results), "", `${rounded(totals.revenue)} ${currency}`, "", rounded(safeDivide(totals.revenue, totals.spend)), "", `${rounded(safeDivide(totals.spend, totals.results))} ${currency}`, "", `${percent(safeDivide(totals.clicks, totals.impressions, 100))}%`, ""],
+    labels,
+    values,
     [],
     ["Періодичність", blueprint.granularity, "Креативи", blueprint.includeCreatives ? "так" : "ні", "Кампанії", blueprint.includeCampaigns ? "так" : "ні", "Ad Sets", blueprint.includeAdSets ? "так" : "ні", "Воронка", blueprint.includeFunnel ? "так" : "ні", "Графіки", blueprint.includeCharts ? "так" : "ні"]
   ];
 }
 
-function trendValues(rows: InsightRow[], blueprint: AdaptiveReportBlueprint, resultMetric: string | null, revenueMetric: string | null): Cell[][] {
+function trendValues(
+  rows: InsightRow[],
+  blueprint: AdaptiveReportBlueprint,
+  resultMetric: string | null,
+  revenueMetric: string | null,
+  metrics: ReportMetricDefinition[]
+): Cell[][] {
   const groups = groupBy(rows, (row) => bucketKey(row.date, blueprint.granularity));
-  const values: Cell[][] = [["Період", ...METRIC_HEADERS]];
+  const values: Cell[][] = [["Період", ...metricHeaders(metrics)]];
   for (const [period, periodRows] of Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
-    values.push([period, ...metricColumns(totalsForRows(periodRows, resultMetric, revenueMetric))]);
+    values.push([period, ...metricColumns(totalsForRows(periodRows, resultMetric, revenueMetric), metrics)]);
   }
   return values;
 }
 
-function entityTableValues(aggregates: EntityAggregate[], kind: "campaign" | "adset" | "creative"): Cell[][] {
+function entityTableValues(
+  aggregates: EntityAggregate[],
+  kind: "campaign" | "adset" | "creative",
+  metrics: ReportMetricDefinition[]
+): Cell[][] {
+  const headers = metricHeaders(metrics);
   if (kind === "creative") {
     return [
-      ["Превʼю", "Креатив", "Кампанія", "Запуск", "Остання активність", "Статус", ...METRIC_HEADERS],
-      ...aggregates.map((item) => [previewFormula(item.previewUrl), item.name, item.secondary, item.launchDate, item.lastActivityDate, item.status, ...metricColumns(item)])
+      ["Превʼю", "Креатив", "Кампанія", "Запуск", "Остання активність", "Статус", ...headers],
+      ...aggregates.map((item) => [previewFormula(item.previewUrl), item.name, item.secondary, item.launchDate, item.lastActivityDate, item.status, ...metricColumns(item, metrics)])
     ];
   }
   return [
-    [kind === "campaign" ? "Кампанія" : "Ad Set", kind === "campaign" ? "Кабінет" : "Кампанія", "Запуск", "Остання активність", "Статус", ...METRIC_HEADERS],
-    ...aggregates.map((item) => [item.name, item.secondary, item.launchDate, item.lastActivityDate, item.status, ...metricColumns(item)])
+    [kind === "campaign" ? "Кампанія" : "Ad Set", kind === "campaign" ? "Кабінет" : "Кампанія", "Запуск", "Остання активність", "Статус", ...headers],
+    ...aggregates.map((item) => [item.name, item.secondary, item.launchDate, item.lastActivityDate, item.status, ...metricColumns(item, metrics)])
   ];
 }
 
@@ -601,39 +792,49 @@ export async function syncAdaptiveReport(input: AdaptiveReportInput): Promise<Ad
   const revenueMetric = chooseMetric(rows, input.blueprint.revenueMetrics) ?? fallbackRevenueMetric(rows);
   const totals = totalsForRows(rows, resultMetric, revenueMetric);
   const currency = input.currency ?? "USD";
+  const reportMetrics = resolveReportMetrics(input.blueprint, revenueMetric, resultMetric);
+  const clientColumns = buildClientMetricColumns(input.blueprint, totals, resultMetric, revenueMetric);
 
-  const tabNames = input.blueprint.tabs.map((tab) => safeSheetTitle(tab.title));
-  if (!tabNames.includes("Dashboard")) tabNames.unshift("Dashboard");
-  if (!tabNames.includes("Sync Status")) tabNames.push("Sync Status");
+  const tabNames = input.blueprint.tabs.map((tab) => clientSheetTitle(tab.kind, input.blueprint.granularity));
+  if (!tabNames.includes(CLIENT_DASHBOARD_TITLE)) tabNames.unshift(CLIENT_DASHBOARD_TITLE);
+  if (!tabNames.includes(CLIENT_SYNC_TITLE)) tabNames.push(CLIENT_SYNC_TITLE);
   const spreadsheet = await ensureGoogleReportTabs(input.accessToken, input.spreadsheetId, tabNames);
   const ids = sheetIds(spreadsheet);
 
   const valuesByTab = new Map<string, Cell[][]>();
-  valuesByTab.set("Dashboard", dashboardValues(input.projectName, input.blueprint, totals, currency));
+  valuesByTab.set(CLIENT_DASHBOARD_TITLE, clientDashboardValues({
+    projectName: input.projectName,
+    blueprint: input.blueprint,
+    rows,
+    resultMetric,
+    revenueMetric,
+    currency,
+    columns: clientColumns
+  }));
 
   const trendTab = input.blueprint.tabs.find((tab) => tab.kind === "trend");
-  if (trendTab) valuesByTab.set(safeSheetTitle(trendTab.title), trendValues(rows, input.blueprint, resultMetric, revenueMetric));
+  if (trendTab) valuesByTab.set(clientSheetTitle(trendTab.kind, input.blueprint.granularity), clientTrendValues(rows, input.blueprint, resultMetric, revenueMetric, clientColumns));
   if (input.blueprint.includeCampaigns) {
     const tab = input.blueprint.tabs.find((item) => item.kind === "campaigns");
-    if (tab) valuesByTab.set(safeSheetTitle(tab.title), entityTableValues(entityAggregates(rows, "campaign", resultMetric, revenueMetric), "campaign"));
+    if (tab) valuesByTab.set(clientSheetTitle(tab.kind, input.blueprint.granularity), clientEntityTableValues(entityAggregates(rows, "campaign", resultMetric, revenueMetric), "campaign", clientColumns));
   }
   if (input.blueprint.includeAdSets) {
     const tab = input.blueprint.tabs.find((item) => item.kind === "adsets");
-    if (tab) valuesByTab.set(safeSheetTitle(tab.title), entityTableValues(entityAggregates(rows, "adset", resultMetric, revenueMetric), "adset"));
+    if (tab) valuesByTab.set(clientSheetTitle(tab.kind, input.blueprint.granularity), clientEntityTableValues(entityAggregates(rows, "adset", resultMetric, revenueMetric), "adset", clientColumns));
   }
   if (input.blueprint.includeCreatives) {
     const tab = input.blueprint.tabs.find((item) => item.kind === "creatives");
-    if (tab) valuesByTab.set(safeSheetTitle(tab.title), entityTableValues(entityAggregates(rows, "creative", resultMetric, revenueMetric), "creative"));
+    if (tab) valuesByTab.set(clientSheetTitle(tab.kind, input.blueprint.granularity), clientEntityTableValues(entityAggregates(rows, "creative", resultMetric, revenueMetric), "creative", clientColumns));
   }
   if (input.blueprint.includeFunnel) {
     const tab = input.blueprint.tabs.find((item) => item.kind === "funnel");
-    if (tab) valuesByTab.set(safeSheetTitle(tab.title), funnelValues(rows, input.blueprint, resultMetric));
+    if (tab) valuesByTab.set(clientSheetTitle(tab.kind, input.blueprint.granularity), funnelValues(rows, input.blueprint, resultMetric));
   }
   if (input.blueprint.includeRawData) {
     const tab = input.blueprint.tabs.find((item) => item.kind === "raw");
-    if (tab) valuesByTab.set(safeSheetTitle(tab.title), rawValues(rows));
+    if (tab) valuesByTab.set(clientSheetTitle(tab.kind, input.blueprint.granularity), rawValues(rows));
   }
-  valuesByTab.set("Sync Status", await syncStatusValues(input.db, input.projectId));
+  valuesByTab.set(CLIENT_SYNC_TITLE, await syncStatusValues(input.db, input.projectId));
 
   for (const title of valuesByTab.keys()) await clearSheet(input.accessToken, input.spreadsheetId, title);
   await googleValuesBatchUpdate(
@@ -645,11 +846,25 @@ export async function syncAdaptiveReport(input: AdaptiveReportInput): Promise<Ad
   const metadata = await spreadsheetWithCharts(input.accessToken, input.spreadsheetId);
   const metadataIds = sheetIds(metadata);
   const requests: unknown[] = [];
+  const activeTitles = new Set(valuesByTab.keys());
+  for (const sheet of metadata.sheets ?? []) {
+    const title = sheet.properties?.title;
+    const sheetId = sheet.properties?.sheetId;
+    if (!title || sheetId === undefined) continue;
+    requests.push({ updateSheetProperties: { properties: { sheetId, hidden: !activeTitles.has(title) }, fields: "hidden" } });
+  }
   for (const [title, values] of valuesByTab) {
     const sheetId = metadataIds.get(title);
     if (sheetId === undefined) continue;
-    if (title !== "Dashboard") {
-      requests.push(...genericTableRequests(sheetId, Math.max(1, values[0]?.length ?? 1), values.length));
+    if (title !== CLIENT_DASHBOARD_TITLE) {
+      requests.push(...clientTableRequests({
+        sheetId,
+        headers: values[0] ?? [],
+        rows: values.length,
+        columns: clientColumns,
+        currency,
+        isCreative: title === clientSheetTitle("creatives", input.blueprint.granularity)
+      }));
       if (title.toLowerCase().includes("creative")) {
         requests.push(
           {
@@ -671,20 +886,36 @@ export async function syncAdaptiveReport(input: AdaptiveReportInput): Promise<Ad
     }
   }
 
-  const dashboardId = metadataIds.get("Dashboard");
+  const dashboardId = metadataIds.get(CLIENT_DASHBOARD_TITLE);
   if (dashboardId !== undefined) {
-    const trendTitle = trendTab ? safeSheetTitle(trendTab.title) : undefined;
+    const trendTitle = trendTab ? clientSheetTitle(trendTab.kind, input.blueprint.granularity) : undefined;
     const trendId = trendTitle ? metadataIds.get(trendTitle) : undefined;
     const dashboardSheet = metadata.sheets?.find((sheet) => sheet.properties?.sheetId === dashboardId);
     const oldChartIds = (dashboardSheet?.charts ?? []).map((chart) => chart.chartId).filter((id): id is number => id !== undefined);
-    requests.push(...dashboardRequests({
+    requests.push(...clientDashboardRequests({
       dashboardId,
       ...(trendId !== undefined ? { trendId } : {}),
+      trendHeaders: trendTitle ? valuesByTab.get(trendTitle)?.[0] ?? [] : [],
       trendRows: trendTitle ? valuesByTab.get(trendTitle)?.length ?? 0 : 0,
       oldChartIds,
       includeCharts: input.blueprint.includeCharts
     }));
   }
+
+  const rawTitle = clientSheetTitle("raw", input.blueprint.granularity);
+  const orderedTitles = [
+    CLIENT_DASHBOARD_TITLE,
+    ...input.blueprint.tabs
+      .filter((tab) => !["dashboard", "raw", "sync"].includes(tab.kind))
+      .map((tab) => clientSheetTitle(tab.kind, input.blueprint.granularity)),
+    rawTitle,
+    CLIENT_SYNC_TITLE
+  ].filter((title, index, items) => items.indexOf(title) === index);
+  requests.push(...clientSheetLayoutRequests({
+    sheets: metadata.sheets ?? [],
+    orderedTitles,
+    technicalTitles: [rawTitle, CLIENT_SYNC_TITLE]
+  }));
 
   await googleSheetsBatchUpdate(input.accessToken, input.spreadsheetId, requests);
 

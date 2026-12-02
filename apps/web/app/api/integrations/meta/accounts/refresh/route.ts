@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { refreshMetaAdAccounts } from "../../../../../../lib/meta-account-refresh";
 
 function setupUrl(params: Record<string, string>): URL {
-  const url = new URL("/setup/accounts", process.env.APP_URL ?? "http://localhost:3000");
+  const url = new URL("/setup/accounts", (process.env.APP_URL ?? "http://localhost:3000"));
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   return url;
 }

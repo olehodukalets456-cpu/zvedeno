@@ -408,6 +408,10 @@ export function clientTrendValues(
   return values;
 }
 
+function previewFormula(url: string): string {
+  return url ? `=IFERROR(IMAGE("${url.replace(/"/g, '""')}", 4, 96, 96), "")` : "";
+}
+
 export function clientEntityTableValues(
   aggregates: ClientAggregate[],
   kind: "campaign" | "adset" | "creative",
@@ -416,7 +420,7 @@ export function clientEntityTableValues(
   if (kind === "creative") {
     return [
       ["Превʼю", "Креатив", "Кампанія", "Запуск", "Остання активність", "Статус", ...columns.map((column) => column.header)],
-      ...aggregates.map((item) => [item.previewUrl, item.name, item.secondary, item.launchDate, item.lastActivityDate, item.status, ...columns.map((column) => metricValue(item, column.id))])
+      ...aggregates.map((item) => [previewFormula(item.previewUrl), item.name, item.secondary, item.launchDate, item.lastActivityDate, item.status, ...columns.map((column) => metricValue(item, column.id))])
     ];
   }
   return [
@@ -517,6 +521,7 @@ export function clientDashboardRequests(input: {
 }): unknown[] {
   const requests: unknown[] = input.oldChartIds.map((objectId) => ({ deleteEmbeddedObject: { objectId } }));
   requests.push(
+    { unmergeCells: { range: { sheetId: input.dashboardId, startRowIndex: 0, endRowIndex: 11, startColumnIndex: 0, endColumnIndex: 12 } } },
     {
       updateSheetProperties: {
         properties: { sheetId: input.dashboardId, gridProperties: { frozenRowCount: 2, hideGridlines: true, rowCount: 1000, columnCount: 16 } },

@@ -140,6 +140,53 @@ const FULL_INSIGHT_FIELDS = [
   "date_start",
   "date_stop",
   "account_id",
+  "account_name",
+  "campaign_id",
+  "campaign_name",
+  "adset_id",
+  "adset_name",
+  "ad_id",
+  "ad_name",
+  "spend",
+  "social_spend",
+  "impressions",
+  "reach",
+  "frequency",
+  "clicks",
+  "unique_clicks",
+  "inline_link_clicks",
+  "unique_inline_link_clicks",
+  "outbound_clicks",
+  "unique_outbound_clicks",
+  "cpc",
+  "cpm",
+  "cpp",
+  "cost_per_unique_click",
+  "ctr",
+  "actions",
+  "action_values",
+  "cost_per_action_type",
+  "website_purchase_roas",
+  "purchase_roas",
+  "video_play_actions",
+  "video_thruplay_watched_actions",
+  "video_avg_time_watched_actions",
+  "video_continuous_2_sec_watched_actions",
+  "video_30_sec_watched_actions",
+  "video_p25_watched_actions",
+  "video_p50_watched_actions",
+  "video_p75_watched_actions",
+  "video_p95_watched_actions",
+  "video_p100_watched_actions",
+  "quality_ranking",
+  "engagement_rate_ranking",
+  "conversion_rate_ranking"
+].join(",");
+
+const VALUE_INSIGHT_FIELDS = [
+  "date_start",
+  "date_stop",
+  "account_id",
   "campaign_id",
   "campaign_name",
   "adset_id",
@@ -158,13 +205,32 @@ const FULL_INSIGHT_FIELDS = [
   "actions",
   "action_values",
   "cost_per_action_type",
-  "video_play_actions",
-  "video_thruplay_watched_actions",
-  "video_p25_watched_actions",
-  "video_p50_watched_actions",
-  "video_p75_watched_actions",
-  "video_p95_watched_actions",
-  "video_p100_watched_actions"
+  "website_purchase_roas",
+  "purchase_roas"
+].join(",");
+
+const ACTION_VALUE_INSIGHT_FIELDS = [
+  "date_start",
+  "date_stop",
+  "account_id",
+  "campaign_id",
+  "campaign_name",
+  "adset_id",
+  "adset_name",
+  "ad_id",
+  "ad_name",
+  "spend",
+  "impressions",
+  "reach",
+  "frequency",
+  "clicks",
+  "inline_link_clicks",
+  "cpc",
+  "cpm",
+  "ctr",
+  "actions",
+  "action_values",
+  "cost_per_action_type"
 ].join(",");
 
 const CORE_INSIGHT_FIELDS = [
@@ -213,40 +279,80 @@ function numberValue(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function addActionValues(
+const ARRAY_METRIC_PREFIXES: Record<string, string> = {
+  actions: "action",
+  action_values: "action_value",
+  cost_per_action_type: "cost_per_action",
+  website_purchase_roas: "website_purchase_roas",
+  purchase_roas: "purchase_roas",
+  outbound_clicks: "outbound_clicks",
+  unique_outbound_clicks: "unique_outbound_clicks",
+  video_play_actions: "video_play",
+  video_thruplay_watched_actions: "video_thruplay",
+  video_avg_time_watched_actions: "video_avg_time",
+  video_continuous_2_sec_watched_actions: "video_continuous_2_sec",
+  video_30_sec_watched_actions: "video_30_sec",
+  video_p25_watched_actions: "video_25",
+  video_p50_watched_actions: "video_50",
+  video_p75_watched_actions: "video_75",
+  video_p95_watched_actions: "video_95",
+  video_p100_watched_actions: "video_100"
+};
+
+const NON_METRIC_FIELDS = new Set([
+  "date_start",
+  "date_stop",
+  "account_id",
+  "account_name",
+  "campaign_id",
+  "campaign_name",
+  "adset_id",
+  "adset_name",
+  "ad_id",
+  "ad_name"
+]);
+
+function addArrayMetric(
   target: Record<string, string | number | null>,
-  prefix: string,
-  values: ActionValue[] | undefined
+  key: string,
+  values: unknown
 ): void {
-  for (const item of values ?? []) {
-    if (!item.action_type) continue;
-    target[`${prefix}.${item.action_type}`] = numberValue(item.value);
+  if (!Array.isArray(values)) return;
+  const prefix = ARRAY_METRIC_PREFIXES[key] ?? key;
+  for (const item of values) {
+    if (!item || typeof item !== "object") continue;
+    const actionType = String((item as { action_type?: unknown }).action_type ?? "total");
+    const value = numberValue((item as { value?: unknown }).value);
+    target[`${prefix}.${actionType}`] = value;
   }
 }
 
 function insightMetrics(insight: MetaInsight): Record<string, string | number | null> {
-  const metrics: Record<string, string | number | null> = {
-    spend: numberValue(insight.spend),
-    impressions: numberValue(insight.impressions),
-    reach: numberValue(insight.reach),
-    frequency: numberValue(insight.frequency),
-    clicks: numberValue(insight.clicks),
-    inline_link_clicks: numberValue(insight.inline_link_clicks),
-    cpc: numberValue(insight.cpc),
-    cpm: numberValue(insight.cpm),
-    ctr: numberValue(insight.ctr)
-  };
+  const metrics: Record<string, string | number | null> = {};
 
-  addActionValues(metrics, "action", insight.actions);
-  addActionValues(metrics, "action_value", insight.action_values);
-  addActionValues(metrics, "cost_per_action", insight.cost_per_action_type);
-  addActionValues(metrics, "video_play", insight.video_play_actions);
-  addActionValues(metrics, "video_thruplay", insight.video_thruplay_watched_actions);
-  addActionValues(metrics, "video_25", insight.video_p25_watched_actions);
-  addActionValues(metrics, "video_50", insight.video_p50_watched_actions);
-  addActionValues(metrics, "video_75", insight.video_p75_watched_actions);
-  addActionValues(metrics, "video_95", insight.video_p95_watched_actions);
-  addActionValues(metrics, "video_100", insight.video_p100_watched_actions);
+  for (const [key, raw] of Object.entries(insight)) {
+    if (NON_METRIC_FIELDS.has(key) || raw === undefined) continue;
+    if (Array.isArray(raw)) {
+      addArrayMetric(metrics, key, raw);
+      continue;
+    }
+    if (raw === null) {
+      metrics[key] = null;
+      continue;
+    }
+    if (typeof raw === "number") {
+      metrics[key] = Number.isFinite(raw) ? raw : null;
+      continue;
+    }
+    if (typeof raw === "string") {
+      const parsed = numberValue(raw);
+      metrics[key] = parsed === null ? raw : parsed;
+      continue;
+    }
+    if (typeof raw === "boolean") {
+      metrics[key] = raw ? 1 : 0;
+    }
+  }
 
   return metrics;
 }
@@ -589,7 +695,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             time_range: JSON.stringify({ since: dateFrom, until: today }),
             limit: "500"
           },
-          [FULL_INSIGHT_FIELDS, CORE_INSIGHT_FIELDS],
+          [FULL_INSIGHT_FIELDS, VALUE_INSIGHT_FIELDS, ACTION_VALUE_INSIGHT_FIELDS, CORE_INSIGHT_FIELDS],
           "insights",
           warnings,
           async (insight) => {

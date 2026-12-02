@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
-import { and, asc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import {
   adAccounts,
   ads,
@@ -8,6 +8,7 @@ import {
   createDatabase,
   dailyInsights,
   mediaAssets,
+  projectAdAccounts,
   projects,
   reportRecipes
 } from "@zvedeno/database";
@@ -16,6 +17,8 @@ import {
   GroupingBuilder,
   type AnalyticsDatePreset
 } from "./analytics-controls";
+import { ProjectAnalyticsV2 } from "../project-analytics-v2";
+import { ShareReportButton } from "./share-report-button";
 
 export const dynamic = "force-dynamic";
 
@@ -101,7 +104,6 @@ type ResolvedDateRange = {
 
 const GROUP_OPTIONS: Array<{ value: DimensionKey; label: string }> = [
   { value: "offer", label: "Офер" },
-  { value: "week", label: "Тиждень" },
   { value: "month", label: "Місяць" },
   { value: "campaign", label: "Кампанія" },
   { value: "source", label: "Джерело" },
@@ -110,6 +112,8 @@ const GROUP_OPTIONS: Array<{ value: DimensionKey; label: string }> = [
   { value: "account", label: "Кабінет" },
   { value: "date", label: "Дата" }
 ];
+
+const OFFER_OPTIONS = ["JOB", "DMND", "DWH"] as const;
 
 const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: "spend", label: "Спенд" },
@@ -128,17 +132,17 @@ const SAVED_REPORTS: SavedReport[] = [
     offer: "JOB",
     funnel: "",
     account: "",
-    groups: ["creative", "funnel", "week"],
+    groups: ["creative", "funnel"],
     sort: "results",
     order: "desc"
   },
   {
     key: "channel",
-    label: "Канал",
+    label: "DMND",
     offer: "DMND",
     funnel: "",
     account: "",
-    groups: ["creative", "week"],
+    groups: ["creative", "funnel"],
     sort: "results",
     order: "desc"
   },
@@ -148,7 +152,7 @@ const SAVED_REPORTS: SavedReport[] = [
     offer: "DWH",
     funnel: "",
     account: "",
-    groups: ["creative", "week"],
+    groups: ["creative", "funnel"],
     sort: "results",
     order: "desc"
   },
@@ -158,7 +162,7 @@ const SAVED_REPORTS: SavedReport[] = [
     offer: "",
     funnel: "",
     account: "",
-    groups: ["offer", "week", "creative"],
+    groups: ["offer", "creative", "funnel"],
     sort: "spend",
     order: "desc"
   }
@@ -345,14 +349,17 @@ function sourceDimensions(row: SourceRow): Dimensions {
     source: "Meta Ads",
     creative: row.creativeName.trim() || row.adName.trim() || "Без назви",
     funnel: funnelFromCampaign(row.campaignName),
-    account: row.accountName || row.accountId,
+    account: row.accountName ? `${row.accountName} · ${row.accountId}` : row.accountId,
     date: row.date
   };
 }
 
 function offerFromCampaign(campaignName: string): string {
   const first = campaignName.trim().split(/[|\s—–-]+/u).find(Boolean);
-  return (first ?? "OTHER").toLocaleUpperCase("uk-UA");
+  const normalized = (first ?? "OTHER").toLocaleUpperCase("uk-UA");
+  return OFFER_OPTIONS.includes(normalized as (typeof OFFER_OPTIONS)[number])
+    ? normalized
+    : "OTHER";
 }
 
 function funnelFromCampaign(campaignName: string): string {
@@ -364,8 +371,14 @@ function funnelFromCampaign(campaignName: string): string {
   if (tokens.some((token) => token === "FORM" || token === "FORMS" || token === "ФОРМА")) {
     return "Лід-форма Meta";
   }
+  if (tokens.includes("BOT")) {
+    return "Telegram-бот";
+  }
+  if (tokens.some((token) => ["TG", "TELEGRAM", "CHANNEL", "CHANEL"].includes(token))) {
+    return "Telegram через прокладку";
+  }
   if (tokens.some((token) => ["SITE", "LAND", "LANDING", "LEAD", "LEADS", "САЙТ"].includes(token))) {
-    return "Лендінг / сайт";
+    return "Сайт";
   }
   return "Інше";
 }
@@ -397,11 +410,18 @@ function sortValue(node: TreeNode, key: SortKey): number | null {
   return node.impressions > 0 ? (node.clicks / node.impressions) * 100 : null;
 }
 
+function resultMetricForRow(row: SourceRow, fallbackMetric: string): string {
+  return offerFromCampaign(row.campaignName) === "DWH"
+    && funnelFromCampaign(row.campaignName) === "Telegram-бот"
+      ? "action.purchase"
+      : fallbackMetric;
+}
+
 function addMetrics(node: TreeNode, row: SourceRow, resultMetric: string): void {
   node.spend += numberMetric(row.metrics, "spend");
   node.impressions += numberMetric(row.metrics, "impressions");
   node.clicks += numberMetric(row.metrics, "clicks");
-  node.results += numberMetric(row.metrics, resultMetric);
+  node.results += numberMetric(row.metrics, resultMetricForRow(row, resultMetric));
   node.sourceRows += 1;
 }
 
@@ -499,18 +519,31 @@ function reportHref(projectId: string, report: SavedReport, range: ResolvedDateR
   return `/projects/${projectId}/analytics?${params.toString()}`;
 }
 
+function groupColumnTrack(group: DimensionKey, groupCount: number): string {
+  if (group === "creative") {
+    return groupCount >= 3 ? "minmax(205px, 1.55fr)" : "minmax(235px, 1.7fr)";
+  }
+  if (group === "account") {
+    return groupCount >= 3 ? "minmax(185px, 1.3fr)" : "minmax(180px, 1.15fr)";
+  }
+  return groupCount >= 3 ? "minmax(130px, .9fr)" : "minmax(150px, 1fr)";
+}
+
 function rowGridStyle(groups: DimensionKey[]): CSSProperties {
+  const groupCount = Math.max(groups.length, 1);
   const groupColumns = groups.length
-    ? groups.map((group) => group === "creative" ? "minmax(230px, 1.35fr)" : "minmax(165px, 1fr)")
-    : ["minmax(320px, 1fr)"];
-  const metricColumns = Array.from({ length: 7 }, () => "minmax(92px, 112px)");
-  const groupWidth = groups.length
-    ? groups.reduce((sum, group) => sum + (group === "creative" ? 245 : 175), 0)
-    : 320;
+    ? groups.map((group) => groupColumnTrack(group, groupCount))
+    : ["minmax(280px, 1.8fr)"];
+  const metricColumns = Array.from(
+    { length: 7 },
+    () => groupCount >= 3 ? "minmax(66px, .62fr)" : "minmax(76px, .7fr)"
+  );
+  const minimumWidth = groupCount >= 4 ? 1160 : groupCount === 3 ? 1040 : 980;
 
   return {
     gridTemplateColumns: [...groupColumns, ...metricColumns].join(" "),
-    minWidth: `${Math.max(1120, groupWidth + 7 * 105)}px`
+    minWidth: `${minimumWidth}px`,
+    width: "100%"
   };
 }
 
@@ -542,7 +575,7 @@ function NodeLabel({ node, expandable }: { node: TreeNode; expandable: boolean }
           ? <img className="trackerTreePreview" src={node.previewUrl} alt="" loading="lazy" />
           : <span className="trackerTreePreview trackerCreativeFallback">—</span>
       )}
-      <span className="trackerTreeLabelText">
+      <span className="trackerTreeLabelText" title={node.label}>
         <strong>{node.label}</strong>
         {node.dimension && <small>{node.sourceRows} фактів</small>}
       </span>
@@ -560,8 +593,19 @@ function DimensionCells({
   expandable: boolean;
 }): ReactNode {
   const columnCount = Math.max(groups.length, 1);
-  const activeColumn = node.depth === 0 ? 0 : Math.min(node.depth - 1, columnCount - 1);
 
+  if (node.depth === 0) {
+    return (
+      <span
+        className="trackerDimensionCell trackerDimensionTotalCell"
+        style={{ gridColumn: `1 / span ${columnCount}` }}
+      >
+        <NodeLabel node={node} expandable={expandable} />
+      </span>
+    );
+  }
+
+  const activeColumn = Math.min(node.depth - 1, columnCount - 1);
   return Array.from({ length: columnCount }, (_, index) => (
     <span
       className={`trackerDimensionCell ${index === activeColumn ? "" : "trackerDimensionCellEmpty"}`}
@@ -601,7 +645,7 @@ function TreeNodeView({
   }
 
   return (
-    <details className={`trackerTreeDetails ${node.depth === 0 ? "trackerTreeRoot" : ""}`} open={node.depth === 0}>
+    <details className={`trackerTreeDetails ${node.depth === 0 ? "trackerTreeRoot" : ""}`} open>
       <summary className={rowClass} style={gridStyle}>
         <DimensionCells node={node} groups={groups} expandable />
         <MetricCells node={node} currency={currency} />
@@ -626,6 +670,11 @@ function TreeNodeView({
 export default async function AnalyticsPage({ params, searchParams }: AnalyticsPageProps) {
   const { projectId } = await params;
   const query = await searchParams;
+
+  if (projectId !== "cc6f71d1-1043-4a2e-96d7-8f50484c010e") {
+    return <ProjectAnalyticsV2 projectId={projectId} query={query} />;
+  }
+
   const { db, pool } = createDatabase();
 
   try {
@@ -657,7 +706,7 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
     const hasExplicitGroups = GROUP_OPTIONS.some((_, index) => hasQueryKey(query, `group${index + 1}`));
     const groupCandidates = hasExplicitGroups
       ? GROUP_OPTIONS.map((_, index) => single(query[`group${index + 1}`]))
-      : activeReport?.groups ?? ["offer", "week", "creative"];
+      : activeReport?.groups ?? ["offer", "creative", "funnel"];
     const groups = groupCandidates
       .filter(isDimension)
       .filter((value, index, values) => values.indexOf(value) === index);
@@ -692,6 +741,20 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
     const resultMetric = typeof recipeConfig.resultMetric === "string" && recipeConfig.resultMetric
       ? recipeConfig.resultMetric
       : "action.lead";
+
+    const linkedAccounts = await db
+      .select({
+        externalId: adAccounts.externalAccountId,
+        name: adAccounts.name,
+        status: adAccounts.status
+      })
+      .from(projectAdAccounts)
+      .innerJoin(adAccounts, eq(projectAdAccounts.adAccountId, adAccounts.id))
+      .where(and(
+        eq(projectAdAccounts.projectId, project.id),
+        isNull(projectAdAccounts.activeTo)
+      ))
+      .orderBy(asc(adAccounts.status), asc(adAccounts.name));
 
     const source = await db
       .select({
@@ -730,14 +793,28 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
     }));
 
     const dimensionCache: DimensionRow[] = rows.map((row) => ({ row, dimensions: sourceDimensions(row) }));
-    const offers = Array.from(new Set(dimensionCache.map(({ dimensions }) => dimensions.offer))).sort();
+    const offers = [...OFFER_OPTIONS];
     const funnels = Array.from(new Set(dimensionCache.map(({ dimensions }) => dimensions.funnel))).sort();
-    const accounts = Array.from(new Set(dimensionCache.map(({ dimensions }) => dimensions.account))).sort();
+    const linkedAccountOptions = linkedAccounts.map((account) => ({
+      value: account.externalId,
+      label: `${account.name} · ${account.externalId}${account.status === "active" ? "" : " · недоступний"}`
+    }));
+    const accounts = linkedAccountOptions.length > 0
+      ? linkedAccountOptions
+      : Array.from(new Map(rows.map((row) => [row.accountId, {
+          value: row.accountId,
+          label: `${row.accountName || row.accountId} · ${row.accountId}`
+        }])).values()).sort((left, right) => left.label.localeCompare(right.label, "uk-UA"));
 
     const filtered = dimensionCache.filter(({ row, dimensions }) => {
       if (offerFilter && dimensions.offer !== offerFilter) return false;
       if (funnelFilter && dimensions.funnel !== funnelFilter) return false;
-      if (accountFilter && dimensions.account !== accountFilter) return false;
+      if (
+        accountFilter
+        && row.accountId !== accountFilter
+        && row.accountName !== accountFilter
+        && dimensions.account !== accountFilter
+      ) return false;
       if (search) {
         const haystack = [dimensions.creative, row.adName].join(" ").toLocaleLowerCase("uk-UA");
         if (!haystack.includes(search)) return false;
@@ -765,6 +842,7 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
             <strong>{project.name.toLocaleUpperCase("uk-UA")} · REPORT</strong>
           </div>
           <div className="trackerHeaderActions">
+            <ShareReportButton projectId={project.id} />
             <Link className="trackerButton trackerButtonGhost" href={`/projects/${project.id}`}>До проєкту</Link>
             <form action={`/api/projects/${project.id}/sync`} method="post">
               <button className="trackerButton trackerButtonGreen" type="submit">Оновити</button>
@@ -772,8 +850,8 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
           </div>
         </header>
 
-        <nav className="savedReports" aria-label="Збережені звіти">
-          <span className="savedReportsLabel">Збережені звіти</span>
+        <nav className="savedReports" aria-label="Офери">
+          <span className="savedReportsLabel">Офери</span>
           {availableReports.map((report) => (
             <Link
               className={`savedReportLink ${activeReport?.key === report.key ? "isActive" : ""}`}
@@ -787,7 +865,7 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
         </nav>
 
         <form className="trackerControls" method="get">
-          <div className="trackerControlRow">
+          <div className="trackerControlRow trackerControlRowPrimary">
             <label className="trackerField">
               <span>Офер</span>
               <select name="offer" defaultValue={offerFilter}>
@@ -795,18 +873,13 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
                 {offers.map((value) => <option value={value} key={value}>{value}</option>)}
               </select>
             </label>
-            <label className="trackerField">
-              <span>Воронка</span>
-              <select name="funnel" defaultValue={funnelFilter}>
-                <option value="">Усі воронки</option>
-                {funnels.map((value) => <option value={value} key={value}>{value}</option>)}
-              </select>
-            </label>
             <label className="trackerField trackerFieldWide">
               <span>Кабінет</span>
               <select name="account" defaultValue={accountFilter}>
                 <option value="">Усі кабінети</option>
-                {accounts.map((value) => <option value={value} key={value}>{value}</option>)}
+                {accounts.map((account) => (
+                  <option value={account.value} key={account.value}>{account.label}</option>
+                ))}
               </select>
             </label>
             <label className="trackerField trackerSearch">
@@ -852,11 +925,11 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
           <span>Креативів із даними: <strong>{creativeCount}</strong></span>
           <span>Денних фактів: <strong>{filtered.length}</strong></span>
           <span>Період: <strong>{range.from} — {range.to}</strong></span>
-          <span>Результат: <strong>{resultMetric}</strong></span>
+          <span>Результат: <strong>за ціллю кампанії</strong></span>
           <span>Групування: <strong>{groups.length ? groups.map(dimensionLabel).join(" → ") : "тільки total"}</strong></span>
         </div>
 
-        <section className="trackerTreePanel">
+        <section className="trackerTreePanel" key={groups.join("|") || "total"}>
           <div className="trackerTreeHeader trackerTreeRow" style={gridStyle}>
             {(groups.length ? groups : [null]).map((group, index) => (
               <span className="trackerDimensionHeader" key={group ?? index}>

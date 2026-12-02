@@ -7,7 +7,7 @@ const ROLES = new Set(["owner", "admin", "member", "viewer"] as const);
 type Role = "owner" | "admin" | "member" | "viewer";
 
 function redirectUrl(path: string): URL {
-  return new URL(path, process.env.APP_URL ?? "https://etarget.site");
+  return new URL(path, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 export async function POST(request: NextRequest) {

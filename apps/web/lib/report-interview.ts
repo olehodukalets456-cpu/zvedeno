@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import {
   adAccounts,
   ads,
+  adSets,
   campaigns,
   createDatabase,
   dailyInsights,
@@ -36,7 +37,8 @@ function metricCategory(key: string): ReportMetricCategory {
   if (["spend", "impressions", "reach", "frequency", "cpm"].includes(key)) return "delivery";
   if (["clicks", "inline_link_clicks", "outbound_clicks", "cpc", "ctr"].includes(key)) return "traffic";
   if (key.startsWith("action_value.") || key.includes("roas")) return "value";
-  if (key.startsWith("action.") || key.startsWith("cost_per_action.")) return "conversion";
+  if (key.startsWith("action.")) return "conversion";
+  if (key.startsWith("cost_per_action.")) return "quality";
   if (key.startsWith("video_")) return "video";
   if (key.includes("ranking") || key.includes("quality")) return "quality";
   return "other";
@@ -121,8 +123,18 @@ function deterministicRecommendations(inventory: ReportMetricInventoryItem[]): R
 }
 
 function baseQuestions(recommendations: ReportTemplateRecommendation[], inventory: ReportMetricInventoryItem[]): ReportQuestion[] {
+  const preferredResult = (key: string): number => {
+    if (/purchase/i.test(key)) return 0;
+    if (/lead/i.test(key)) return 1;
+    if (/registration/i.test(key)) return 2;
+    if (/messaging_conversation_started/i.test(key)) return 3;
+    if (/landing_page_view/i.test(key)) return 4;
+    if (/link_click/i.test(key)) return 5;
+    return 10;
+  };
   const topMetrics = inventory
-    .filter((item) => item.nonZeroRows > 0 && ["conversion", "value"].includes(item.category))
+    .filter((item) => item.nonZeroRows > 0 && item.category === "conversion")
+    .sort((a, b) => preferredResult(a.key) - preferredResult(b.key) || b.nonZeroRows - a.nonZeroRows)
     .slice(0, 12);
   return [
     {
@@ -152,7 +164,7 @@ function baseQuestions(recommendations: ReportTemplateRecommendation[], inventor
     {
       id: "focusMetrics",
       label: "Які фактичні події є головним результатом?",
-      help: "Можна вибрати кілька. У звіт потраплятимуть тільки реально доступні події.",
+      help: "Обери події, що означають кількість результатів. Грошові action_value система окремо використає для доходу та ROAS.",
       type: "multi",
       required: true,
       options: topMetrics.length > 0
@@ -211,7 +223,13 @@ function blueprintFromAnswers(
   }
   blueprint.includeCreatives = answerBoolean(answers.includeCreatives, blueprint.includeCreatives);
   blueprint.includeCharts = answerBoolean(answers.includeCharts, blueprint.includeCharts);
-  blueprint.includeFunnel = answerBoolean(answers.externalResult, blueprint.includeFunnel);
+  blueprint.includeCampaigns = answerBoolean(answers.includeCampaigns, blueprint.includeCampaigns);
+  blueprint.includeAdSets = answerBoolean(answers.includeAdSets, blueprint.includeAdSets);
+  blueprint.includeRawData = answerBoolean(answers.includeRawData, blueprint.includeRawData);
+  blueprint.includeFunnel = answerBoolean(
+    answers.includeFunnel,
+    answerBoolean(answers.externalResult, blueprint.includeFunnel)
+  );
   const selected = Array.isArray(answers.focusMetrics)
     ? answers.focusMetrics.map(String)
     : typeof answers.focusMetrics === "string"
@@ -225,14 +243,30 @@ function blueprintFromAnswers(
     blueprint.primaryMetrics.push("business.revenue", "derived.roas");
   }
   const trendTitle = blueprint.granularity === "daily" ? "Daily" : blueprint.granularity === "weekly" ? "Weekly" : "Monthly";
-  blueprint.tabs = blueprint.tabs
-    .filter((tab) => {
-      if (tab.kind === "creatives") return blueprint.includeCreatives;
-      if (tab.kind === "funnel") return blueprint.includeFunnel;
-      if (tab.kind === "raw") return blueprint.includeRawData;
-      return true;
-    })
-    .map((tab) => tab.kind === "trend" ? { ...tab, title: trendTitle } : tab);
+  blueprint.tabs = blueprint.tabs.filter((tab) => {
+    if (tab.kind === "campaigns") return blueprint.includeCampaigns;
+    if (tab.kind === "adsets") return blueprint.includeAdSets;
+    if (tab.kind === "creatives") return blueprint.includeCreatives;
+    if (tab.kind === "funnel") return blueprint.includeFunnel;
+    if (tab.kind === "raw") return blueprint.includeRawData;
+    return true;
+  });
+  const ensureTab = (kind: AdaptiveReportBlueprint["tabs"][number]["kind"], title: string) => {
+    if (blueprint.tabs.some((tab) => tab.kind === kind)) return;
+    const syncIndex = blueprint.tabs.findIndex((tab) => tab.kind === "sync");
+    const tab = { kind, title, metrics: [] };
+    if (syncIndex >= 0) blueprint.tabs.splice(syncIndex, 0, tab);
+    else blueprint.tabs.push(tab);
+  };
+  ensureTab("dashboard", "Dashboard");
+  ensureTab("trend", trendTitle);
+  if (blueprint.includeCampaigns) ensureTab("campaigns", "Campaigns");
+  if (blueprint.includeAdSets) ensureTab("adsets", "Ad Sets");
+  if (blueprint.includeCreatives) ensureTab("creatives", "Creatives");
+  if (blueprint.includeFunnel) ensureTab("funnel", "Funnel");
+  if (blueprint.includeRawData) ensureTab("raw", "Raw Data");
+  ensureTab("sync", "Sync Status");
+  blueprint.tabs = blueprint.tabs.map((tab) => tab.kind === "trend" ? { ...tab, title: trendTitle } : tab);
   return blueprint;
 }
 
@@ -300,6 +334,14 @@ function normalizeQuestions(value: unknown, fallback: ReportQuestion[]): ReportQ
   return questions.length > 0 ? questions.slice(0, 12) : fallback;
 }
 
+function mergeInterviewQuestions(base: ReportQuestion[], extra: ReportQuestion[]): ReportQuestion[] {
+  const map = new Map<string, ReportQuestion>();
+  for (const question of [...base, ...extra]) {
+    if (!map.has(question.id)) map.set(question.id, question);
+  }
+  return Array.from(map.values()).slice(0, 12);
+}
+
 async function saveState(projectId: string, state: ReportInterviewState): Promise<void> {
   const { db, pool } = createDatabase();
   try {
@@ -327,7 +369,10 @@ export async function loadReportInterview(projectId: string): Promise<ReportInte
       .where(and(eq(reportRecipes.projectId, projectId), eq(reportRecipes.enabled, true)))
       .limit(1);
     const state = (recipe?.config as { reportInterview?: unknown } | undefined)?.reportInterview;
-    return state && typeof state === "object" ? state as ReportInterviewState : null;
+    if (!state || typeof state !== "object") return null;
+    const candidate = state as Partial<ReportInterviewState>;
+    if (candidate.version !== "adaptive-v1" || !candidate.blueprint || typeof candidate.blueprint !== "object") return null;
+    return candidate as ReportInterviewState;
   } finally {
     await pool.end();
   }
@@ -337,6 +382,7 @@ async function analyzeInventory(projectId: string): Promise<{
   projectName: string;
   inventory: ReportMetricInventoryItem[];
   context: Record<string, unknown>;
+  images: Array<{ url: string; creative: string; campaign: string }>;
 }> {
   const { db, pool } = createDatabase();
   try {
@@ -349,46 +395,146 @@ async function analyzeInventory(projectId: string): Promise<{
         account: adAccounts.name,
         campaign: campaigns.name,
         objective: campaigns.objective,
+        campaignRaw: campaigns.raw,
+        adSet: adSets.name,
+        optimizationGoal: adSets.optimizationGoal,
+        adSetRaw: adSets.raw,
         ad: ads.name,
-        creative: mediaAssets.canonicalName
+        adRaw: ads.raw,
+        creative: mediaAssets.canonicalName,
+        creativeType: mediaAssets.type,
+        thumbnailUrl: mediaAssets.thumbnailUrl,
+        archivedMediaUrl: mediaAssets.archivedMediaUrl
       })
       .from(dailyInsights)
       .innerJoin(adAccounts, eq(dailyInsights.adAccountId, adAccounts.id))
       .leftJoin(campaigns, eq(dailyInsights.campaignId, campaigns.id))
+      .leftJoin(adSets, eq(dailyInsights.adSetId, adSets.id))
       .leftJoin(ads, eq(dailyInsights.adId, ads.id))
       .leftJoin(mediaAssets, eq(dailyInsights.mediaAssetId, mediaAssets.id))
       .where(eq(dailyInsights.projectId, projectId))
       .orderBy(asc(dailyInsights.insightDate));
+
     const inventory = inventoryFromRows(rows);
-    const campaignsMap = new Map<string, { account: string; campaign: string; objective: string; spend: number; metricTotals: Record<string, number> }>();
+    type CampaignContext = {
+      account: string;
+      campaign: string;
+      objective: string;
+      spend: number;
+      metricTotals: Record<string, number>;
+      adSets: Set<string>;
+      optimizationGoals: Set<string>;
+      ads: Set<string>;
+      creatives: Set<string>;
+      creativeTypes: Set<string>;
+      rawCampaign: Record<string, unknown>;
+      rawAdSetSamples: Record<string, unknown>[];
+      rawAdSamples: Record<string, unknown>[];
+    };
+    const campaignsMap = new Map<string, CampaignContext>();
+    const imageMap = new Map<string, { url: string; creative: string; campaign: string; spend: number }>();
+
     for (const row of rows) {
-      const key = `${row.account}\u001f${row.campaign ?? "Без назви"}`;
+      const campaignName = row.campaign ?? "Без назви";
+      const key = `${row.account}\u001f${campaignName}`;
       const item = campaignsMap.get(key) ?? {
         account: row.account,
-        campaign: row.campaign ?? "Без назви",
+        campaign: campaignName,
         objective: row.objective ?? "",
         spend: 0,
-        metricTotals: {}
+        metricTotals: {},
+        adSets: new Set<string>(),
+        optimizationGoals: new Set<string>(),
+        ads: new Set<string>(),
+        creatives: new Set<string>(),
+        creativeTypes: new Set<string>(),
+        rawCampaign: (row.campaignRaw ?? {}) as Record<string, unknown>,
+        rawAdSetSamples: [],
+        rawAdSamples: []
       };
       const metrics = (row.metrics ?? {}) as MetricBag;
-      item.spend += numberValue(metrics.spend);
+      const rowSpend = numberValue(metrics.spend);
+      item.spend += rowSpend;
       for (const [metric, value] of Object.entries(metrics)) {
-        if (metric.startsWith("action.") || metric.startsWith("action_value.")) {
-          item.metricTotals[metric] = (item.metricTotals[metric] ?? 0) + numberValue(value);
-        }
+        const numeric = numberValue(value);
+        if (numeric !== 0) item.metricTotals[metric] = (item.metricTotals[metric] ?? 0) + numeric;
+      }
+      if (row.adSet) item.adSets.add(row.adSet);
+      if (row.optimizationGoal) item.optimizationGoals.add(row.optimizationGoal);
+      if (row.ad) item.ads.add(row.ad);
+      if (row.creative) item.creatives.add(row.creative);
+      if (row.creativeType) item.creativeTypes.add(row.creativeType);
+      if (row.adSetRaw && item.rawAdSetSamples.length < 3) {
+        const raw = row.adSetRaw as Record<string, unknown>;
+        if (!item.rawAdSetSamples.some((candidate) => JSON.stringify(candidate) === JSON.stringify(raw))) item.rawAdSetSamples.push(raw);
+      }
+      if (row.adRaw && item.rawAdSamples.length < 5) {
+        const raw = row.adRaw as Record<string, unknown>;
+        if (!item.rawAdSamples.some((candidate) => JSON.stringify(candidate) === JSON.stringify(raw))) item.rawAdSamples.push(raw);
       }
       campaignsMap.set(key, item);
+
+      const imageUrl = row.archivedMediaUrl ?? row.thumbnailUrl;
+      if (imageUrl) {
+        const current = imageMap.get(imageUrl) ?? {
+          url: imageUrl,
+          creative: row.creative ?? row.ad ?? "Без назви креативу",
+          campaign: campaignName,
+          spend: 0
+        };
+        current.spend += rowSpend;
+        imageMap.set(imageUrl, current);
+      }
     }
+
+    const campaignContexts = Array.from(campaignsMap.values())
+      .sort((a, b) => b.spend - a.spend)
+      .map((item) => ({
+        account: item.account,
+        campaign: item.campaign,
+        objective: item.objective,
+        spend: Number(item.spend.toFixed(2)),
+        metricTotals: Object.fromEntries(
+          Object.entries(item.metricTotals)
+            .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+            .slice(0, 80)
+            .map(([key, value]) => [key, Number(value.toFixed(4))])
+        ),
+        adSets: Array.from(item.adSets).slice(0, 30),
+        optimizationGoals: Array.from(item.optimizationGoals),
+        ads: Array.from(item.ads).slice(0, 50),
+        creatives: Array.from(item.creatives).slice(0, 50),
+        creativeTypes: Array.from(item.creativeTypes),
+        rawCampaign: item.rawCampaign,
+        rawAdSetSamples: item.rawAdSetSamples,
+        rawAdSamples: item.rawAdSamples
+      }));
+
+    const topCampaigns = campaignContexts.slice(0, 180);
+    const tailCampaigns = campaignContexts.length > 180 ? campaignContexts.slice(-20) : [];
+    const contextCampaigns = [...topCampaigns, ...tailCampaigns.filter((item) => !topCampaigns.includes(item))];
+    const images = Array.from(imageMap.values())
+      .sort((a, b) => b.spend - a.spend)
+      .slice(0, 24)
+      .map(({ url, creative, campaign }) => ({ url, creative, campaign }));
+
     return {
       projectName: project.name,
       inventory,
+      images,
       context: {
         dateFrom: rows[0]?.date ?? null,
         dateTo: rows.at(-1)?.date ?? null,
-        facts: rows.length,
+        factsScanned: rows.length,
         accounts: new Set(rows.map((row) => row.account)).size,
-        campaigns: Array.from(campaignsMap.values()).slice(0, 100),
-        creatives: new Set(rows.map((row) => row.creative).filter(Boolean)).size
+        campaignCount: campaignContexts.length,
+        campaignsIncludedInModelContext: contextCampaigns.length,
+        campaigns: contextCampaigns,
+        adSets: new Set(rows.map((row) => row.adSet).filter(Boolean)).size,
+        ads: new Set(rows.map((row) => row.ad).filter(Boolean)).size,
+        creatives: new Set(rows.map((row) => row.creative).filter(Boolean)).size,
+        metricCount: inventory.length,
+        metricInventory: inventory
       }
     };
   } finally {
@@ -400,6 +546,7 @@ async function askArchitect(input: {
   projectName: string;
   inventory: ReportMetricInventoryItem[];
   context: Record<string, unknown>;
+  images: Array<{ url: string; creative: string; campaign: string }>;
   brief: string;
   answers: Answers;
   round: number;
@@ -415,6 +562,14 @@ async function askArchitect(input: {
     };
   }
   const model = process.env.OPENAI_REPORT_BUILDER_MODEL ?? process.env.OPENAI_REPORT_MODEL ?? "gpt-5.6";
+  const { images, ...textContext } = input;
+  const content: Array<Record<string, unknown>> = [
+    { type: "input_text", text: JSON.stringify(textContext) }
+  ];
+  images.forEach((image, index) => {
+    content.push({ type: "input_text", text: `Creative visual ${index + 1}: ${image.creative}; campaign: ${image.campaign}` });
+    content.push({ type: "input_image", image_url: image.url, detail: "low" });
+  });
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
@@ -424,11 +579,14 @@ async function askArchitect(input: {
       instructions: [
         "Ти senior performance marketing analytics architect.",
         "Проаналізуй фактичний inventory Meta Ads і сформуй лише питання, без яких неможливо побудувати коректний індивідуальний звіт.",
+        "Враховуй усі проскановані metric keys, objectives, optimization goals, raw Meta-поля, неймінг і візуальний контекст креативів. Неймінг — лише один із сигналів.",
+        "Якщо кабінет великий, контекст містить усі агреговані метрики та репрезентативну вибірку кампаній; не роби висновків лише за першими рядками.",
         "Не вигадуй метрики. Для ROAS має бути доступна action_value або інша цінність конверсії.",
         "Відповідай українською. Не дублюй уже отримані відповіді. Максимум 8 питань за раунд.",
+        "Для додаткових налаштувань використовуй id includeCampaigns, includeAdSets, includeRawData або includeFunnel і type boolean. Не створюй питання, відповідь на яке не змінює структуру звіту.",
         "Використовуй тільки templateId: commerce_roas, lead_generation, creative_intelligence, custom_funnel, minimal."
       ].join("\n"),
-      input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify(input) }] }],
+      input: [{ role: "user", content }],
       text: {
         format: {
           type: "json_schema",
@@ -502,7 +660,7 @@ async function askArchitect(input: {
   const parsed = text ? JSON.parse(text) as Record<string, unknown> : {};
   return {
     recommendations: normalizeRecommendations(parsed.recommendations, input.fallbackRecommendations),
-    questions: normalizeQuestions(parsed.questions, input.fallbackQuestions),
+    questions: mergeInterviewQuestions(input.fallbackQuestions, normalizeQuestions(parsed.questions, [])),
     summary: String(parsed.summary ?? "AI проаналізував структуру даних і підготував уточнення.").slice(0, 2000),
     warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String).slice(0, 20) : []
   };
@@ -580,6 +738,38 @@ export async function continueReportInterview(input: { projectId: string; answer
     };
     await saveState(input.projectId, state);
     return state;
+  }
+
+  if (process.env.OPENAI_API_KEY && current.round < 4) {
+    const aiFollowup = await askArchitect({
+      ...analysis,
+      brief: input.brief?.trim() ?? "",
+      answers: mergedAnswers,
+      round: current.round + 1,
+      fallbackRecommendations: recommendations,
+      fallbackQuestions: []
+    });
+    const unanswered = aiFollowup.questions.filter((question) => {
+      const value = mergedAnswers[question.id];
+      return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+    });
+    if (unanswered.length > 0) {
+      const state: ReportInterviewState = {
+        ...current,
+        status: "questionnaire",
+        round: current.round + 1,
+        analyzedAt: new Date().toISOString(),
+        summary: aiFollowup.summary,
+        metricInventory: analysis.inventory,
+        recommendations: aiFollowup.recommendations,
+        questions: unanswered,
+        answers: mergedAnswers,
+        blueprint,
+        warnings: aiFollowup.warnings
+      };
+      await saveState(input.projectId, state);
+      return state;
+    }
   }
 
   const state: ReportInterviewState = {

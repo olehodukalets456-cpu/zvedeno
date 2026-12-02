@@ -91,6 +91,12 @@ export default async function ReportBuilderPage({ params, searchParams }: PagePr
         </header>
 
         {query.error && <div className="errorNotice">Не вдалося завершити AI-інтервʼю. Спробуй ще раз.</div>}
+        {query.ready && (
+          <div className="successNotice">
+            Конфігурація готова. {query.sheets && query.sheets !== "0" ? `Google-звіт оновлено: ${query.sheets} рядків.` : "Якщо Google-звіт ще не створений, підключи Google на фінальному кроці."}
+            {query.sheetErrors && query.sheetErrors !== "0" ? ` Помилок експорту: ${query.sheetErrors}.` : ""}
+          </div>
+        )}
         {state.warnings.map((warning) => <div className="configNotice" key={warning}>{warning}</div>)}
 
         {state.status !== "ready" && recommendations.length > 0 && (
