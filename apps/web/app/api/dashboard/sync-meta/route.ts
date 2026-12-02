@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createDatabase } from "@zvedeno/database";
 import { syncMetaData } from "@zvedeno/sync-engine";
-import { canManageWorkspace, currentWorkspaceUser } from "../../../lib/auth/workspace-user";
+import { canManageWorkspace, currentWorkspaceUser } from "../../../../lib/auth/workspace-user";
 
 export const maxDuration = 300;
 
