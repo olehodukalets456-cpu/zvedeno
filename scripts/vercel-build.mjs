@@ -36,5 +36,5 @@ run("node scripts/patch-client-report-experience.mjs");
 run("node scripts/patch-traftarget-domain.mjs");
 run("node scripts/patch-runtime-redirect-origin.mjs");
 run("node scripts/patch-public-report-sharing.mjs");
-run("npx -y pnpm@9.15.9 --filter @zvedeno/database exec drizzle-kit push --force");
+// Schema migrations are an explicit operator step, never executed on each Vercel build.
 run("npx -y pnpm@9.15.9 --filter @zvedeno/web build");
