@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense, type CSSProperties, type ReactNode } from "react";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { createDatabase } from "@zvedeno/database";
 import { canManageWorkspace, currentWorkspaceUser } from "../../../lib/auth/workspace-user";
 import { SignOutButton } from "../../components/sign-out-button";
@@ -156,7 +156,7 @@ function tabUrl(projectId:string,report:string,source:string,range:string,from:s
 
 export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
   const user=await currentWorkspaceUser();
-  if(!user)notFound();
+  if(!user)redirect("/auth/sign-in?callbackUrl=%2Fdashboard");
   const {pool}=createDatabase();
   try{
     const projectResult=await pool.query<{id:string;name:string;slug:string;currency:string}>(
