@@ -103,13 +103,16 @@ type Accumulator = {
   conversionValue: number;
   hasConversions: boolean;
   hasConversionValue: boolean;
+  missingResultMapping: boolean;
+  sources: Set<AdSource>;
 };
 
 function newAccumulator(key: string, values: string[]): Accumulator {
   return {
     key, values, facts: 0, spend: 0, impressions: 0, clicks: 0,
     videoViews: 0, hasVideoViews: false, conversions: 0,
-    conversionValue: 0, hasConversions: false, hasConversionValue: false
+    conversionValue: 0, hasConversions: false, hasConversionValue: false,
+    missingResultMapping: false, sources: new Set<AdSource>()
   };
 }
 
@@ -127,6 +130,7 @@ function numberOrError(value: number, label: string): number {
 
 function addFact(acc: Accumulator, fact: AdPerformanceFact, resultDefinitionId?: string): void {
   acc.facts += 1;
+  acc.sources.add(fact.source);
   acc.spend += numberOrError(fact.metrics.spend, "spend");
   acc.impressions += numberOrError(fact.metrics.impressions, "impressions");
   acc.clicks += numberOrError(fact.metrics.clicks, "clicks");
@@ -137,7 +141,11 @@ function addFact(acc: Accumulator, fact: AdPerformanceFact, resultDefinitionId?:
   }
 
   // Never infer cross-platform event equivalence from an unlabelled count.
-  if (!resultDefinitionId || fact.resultDefinitionId !== resultDefinitionId) return;
+  if (!resultDefinitionId) return;
+  if (fact.resultDefinitionId !== resultDefinitionId) {
+    acc.missingResultMapping = true;
+    return;
+  }
   if (fact.metrics.conversions !== null && fact.metrics.conversions !== undefined) {
     acc.conversions += numberOrError(fact.metrics.conversions, "conversions");
     acc.hasConversions = true;
@@ -160,11 +168,11 @@ function finalize(acc: Accumulator): AdPivotRow {
       ctr: acc.impressions ? acc.clicks * 100 / acc.impressions : null,
       cpc: acc.clicks ? acc.spend / acc.clicks : null,
       cpm: acc.impressions ? acc.spend * 1000 / acc.impressions : null,
-      videoViews: acc.hasVideoViews ? acc.videoViews : null,
-      conversions: acc.hasConversions ? acc.conversions : null,
-      cpa: acc.hasConversions && acc.conversions ? acc.spend / acc.conversions : null,
-      conversionValue: acc.hasConversionValue ? acc.conversionValue : null,
-      roas: acc.hasConversionValue && acc.spend ? acc.conversionValue / acc.spend : null
+      videoViews: acc.hasVideoViews && acc.sources.size === 1 ? acc.videoViews : null,
+      conversions: acc.hasConversions && !acc.missingResultMapping ? acc.conversions : null,
+      cpa: acc.hasConversions && !acc.missingResultMapping && acc.conversions ? acc.spend / acc.conversions : null,
+      conversionValue: acc.hasConversionValue && !acc.missingResultMapping ? acc.conversionValue : null,
+      roas: acc.hasConversionValue && !acc.missingResultMapping && acc.spend ? acc.conversionValue / acc.spend : null
     }
   };
 }
