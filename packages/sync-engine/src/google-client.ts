@@ -15,7 +15,7 @@ type DriveFileResponse = {
 export type GoogleSpreadsheet = {
   spreadsheetId: string;
   spreadsheetUrl: string;
-  sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  sheets?: Array<{ properties?: { sheetId?: number; title?: string }; charts?: Array<{ chartId?: number }> }>;
 };
 
 export const GOOGLE_REPORT_TABS = [
