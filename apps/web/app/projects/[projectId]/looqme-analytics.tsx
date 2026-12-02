@@ -266,7 +266,7 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
           keyword:item.keyword_text||"",searchTerm:item.search_term||"",
           image:item.media_url,spend:numeric(item.spend),
           impressions:numeric(item.impressions),clicks:numeric(item.clicks),
-          results:item.conversions===null?null:numeric(item.conversions),resultKind:"google.conversions"
+          results:item.conversions===null?null:numeric(item.conversions),resultKind:"google.conversions:"+item.project_name
         });
       }
     }
