@@ -115,19 +115,26 @@ source = source.replaceAll(
   "const trendTitle = trendTab ? clientSheetTitle(trendTab.kind, input.blueprint.granularity) : undefined;"
 );
 
-const dashboardCallPattern = /    requests\.push\(\.\.\.dashboardRequests\(\{\n      dashboardId,\n      trendId,\n      trendRows: trendTitle \? valuesByTab\.get\(trendTitle\)\?\.length \?\? 0 : 0,\n      trendMetrics: reportMetrics,\n      oldChartIds,\n      includeCharts: input\.blueprint\.includeCharts\n    \}\)\);/;
-if (!dashboardCallPattern.test(source)) throw new Error("Client report patch marker missing: dashboard request");
-source = source.replace(
-  dashboardCallPattern,
-  `    requests.push(...clientDashboardRequests({
-      dashboardId,
-      trendId,
-      trendHeaders: trendTitle ? valuesByTab.get(trendTitle)?.[0] ?? [] : [],
-      trendRows: trendTitle ? valuesByTab.get(trendTitle)?.length ?? 0 : 0,
-      oldChartIds,
-      includeCharts: input.blueprint.includeCharts
-    }));`
-);
+// Keep this build-time patch robust to optional trendId input.
+const dashboardStart = source.indexOf("    requests.push(...dashboardRequests({");
+const dashboardClose = dashboardStart >= 0 ? source.indexOf("    }));", dashboardStart) : -1;
+if (dashboardStart < 0 || dashboardClose < 0) {
+  throw new Error("Client report patch marker missing: dashboard request");
+}
+const previousDashboardCall = source.slice(dashboardStart, dashboardClose + "    }));".length);
+if (!previousDashboardCall.includes("trendMetrics: reportMetrics")) {
+  throw new Error("Client report patch unexpected dashboard metric layout");
+}
+source = source.slice(0, dashboardStart) + [
+  "    requests.push(...clientDashboardRequests({",
+  "      dashboardId,",
+  "      ...(trendId !== undefined ? { trendId } : {}),",
+  "      trendHeaders: trendTitle ? valuesByTab.get(trendTitle)?.[0] ?? [] : [],",
+  "      trendRows: trendTitle ? valuesByTab.get(trendTitle)?.length ?? 0 : 0,",
+  "      oldChartIds,",
+  "      includeCharts: input.blueprint.includeCharts",
+  "    }));"
+].join("\n") + source.slice(dashboardClose + "    }));".length);
 
 const batchUpdateMarker = "  await googleSheetsBatchUpdate(input.accessToken, input.spreadsheetId, requests);";
 const layoutRequests = `  const rawTitle = clientSheetTitle("raw", input.blueprint.granularity);
