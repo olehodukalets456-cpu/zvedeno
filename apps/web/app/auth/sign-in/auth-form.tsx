@@ -10,6 +10,7 @@ type AuthFormProps = {
   initialEmail?: string;
   initialMode?: AuthMode;
   ownerActivation?: boolean;
+  verificationRequired?: boolean;
 };
 
 function friendlyError(message: string): string {
@@ -25,11 +26,16 @@ export function AuthForm({
   callbackUrl = "/projects",
   initialEmail = "",
   initialMode = "sign-in",
-  ownerActivation = false
+  ownerActivation = false,
+  verificationRequired = false
 }: AuthFormProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [email, setEmail] = useState(initialEmail);
+  const [otpMode, setOtpMode] = useState(verificationRequired);
+  const [otp, setOtp] = useState("");
+  const [otpPending, setOtpPending] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,6 +43,7 @@ export function AuthForm({
     setMessage("");
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "").trim();
+    setEmail(email);
     const password = String(form.get("password") ?? "");
     const name = String(form.get("name") ?? "").trim();
     const displayName = name || email.split("@")[0] || "Zvedeno user";
@@ -47,7 +54,9 @@ export function AuthForm({
         : await authClient.signIn.email({ email, password });
 
       if (result.error) {
-        setMessage(friendlyError(result.error.message || ""));
+        const errorText = result.error.message || "";
+        if (/verif|confirm|unverified/i.test(errorText)) setOtpMode(true);
+        setMessage(friendlyError(errorText));
         return;
       }
       window.location.assign(callbackUrl);
@@ -55,6 +64,44 @@ export function AuthForm({
       setMessage(friendlyError(error instanceof Error ? error.message : ""));
     } finally {
       setPending(false);
+    }
+  }
+
+  async function sendVerificationCode() {
+    if (!email || !/^\\S+@\\S+\\.\\S+$/.test(email)) {
+      setMessage("Введи email вище, щоб отримати код підтвердження.");
+      return;
+    }
+    setOtpPending(true);
+    setMessage("");
+    try {
+      const result = await authClient.emailOtp.sendVerificationOtp({ email, type: "email-verification" });
+      setMessage(result.error ? friendlyError(result.error.message || "") : "Код надіслано. Перевір пошту та введи його нижче.");
+    } catch {
+      setMessage("Не вдалося надіслати код. Повтори спробу.");
+    } finally {
+      setOtpPending(false);
+    }
+  }
+
+  async function verifyCode() {
+    if (!email || !otp.trim()) return;
+    setOtpPending(true);
+    setMessage("");
+    try {
+      const result = await authClient.emailOtp.verifyEmail({ email, otp: otp.trim() });
+      if (result.error) {
+        setMessage(friendlyError(result.error.message || "") || "Невірний або прострочений код.");
+        return;
+      }
+      setOtpMode(false);
+      setOtp("");
+      setMode("sign-in");
+      setMessage("Email підтверджено. Тепер увійди зі своїм паролем.");
+    } catch {
+      setMessage("Не вдалося підтвердити код. Перевір його та спробуй ще раз.");
+    } finally {
+      setOtpPending(false);
     }
   }
 
@@ -81,7 +128,7 @@ export function AuthForm({
         )}
         <label className="fieldLabel">
           Email
-          <input name="email" type="email" autoComplete="email" required placeholder="name@company.com" defaultValue={initialEmail} />
+          <input name="email" type="email" autoComplete="email" required placeholder="name@company.com" value={email} onChange={(event) => setEmail(event.target.value)} />
         </label>
         <label className="fieldLabel">
           {mode === "sign-up" ? "Створи пароль" : "Пароль"}
@@ -92,6 +139,22 @@ export function AuthForm({
           {pending ? "Зачекай…" : mode === "sign-up" ? "Створити й увійти" : "Увійти"}
         </button>
       </form>
+
+      {otpMode && (
+        <div className="authActivationHint" style={{ display: "grid", gap: 10, marginTop: 14 }}>
+          <strong>Підтвердження email</strong>
+          <span>Один раз отримай код на {email || "свою пошту"} та введи його тут. Зазвичай це займає лише кілька кліків.</span>
+          <button className="secondaryButton aiSecondary" type="button" onClick={sendVerificationCode} disabled={otpPending}>
+            {otpPending ? "Надсилаємо…" : "Надіслати код на email"}
+          </button>
+          <label className="fieldLabel">Код із листа
+            <input type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="Код підтвердження" value={otp} onChange={(event) => setOtp(event.target.value)} />
+          </label>
+          <button className="primaryButton aiPrimary" type="button" onClick={verifyCode} disabled={otpPending || !otp.trim()}>
+            Підтвердити email
+          </button>
+        </div>
+      )}
 
       <p className="authFootnote">
         Після входу відкриється кабінет проєктів. Доступ отримують лише email, які вже додані до workspace.
