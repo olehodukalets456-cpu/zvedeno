@@ -1,5 +1,3 @@
-import "../projects/[projectId]/analytics/analytics.module.css";
-import "../projects/[projectId]/analytics/analytics-overrides.css";
 import "./dashboard.css";
 import { LooqmeAnalytics } from "../projects/[projectId]/looqme-analytics";
 
