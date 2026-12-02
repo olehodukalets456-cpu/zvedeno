@@ -187,6 +187,11 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
                 <button type="submit" className="primaryButton aiPrimary">Імпортувати Google Ads</button>
               </form>}
             </div>}
+            {!googleConnection && <p style={{fontSize:12}}>
+              Один раз додай до Google Cloud → APIs & Services → Credentials → Web OAuth Client
+              у полі Authorized redirect URIs:
+              <code style={{display:"block",userSelect:"all",overflowWrap:"anywhere",marginTop:7}}>https://traffb.online/api/integrations/google-ads/callback</code>
+            </p>}
             <small>Google Cloud: zvedeno · Customer ID: 811-629-0737 · Для виробничих даних необхідний схвалений Explorer access.</small>
           </section>}
 
