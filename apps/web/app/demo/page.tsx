@@ -111,7 +111,7 @@ const KEYWORDS: DemoFact[] = AD_FACTS.filter(r=>r.source==="google"&&r.project!=
     ...r,key:r.key+"-kw"+k,spend:Number((r.spend*(k?0.38:0.62)).toFixed(2)),
     impressions:Math.round(r.impressions*(k?0.38:0.62)),clicks:Math.round(r.clicks*(k?0.38:0.62)),
     conversions:r.conversions===null?null:Math.round(r.conversions*(k?0.38:0.62)),
-    keyword:(r.project==="getbuzz"?["моніторинг соцмереж","моніторинг бренду"]:r.project==="hub"?["медіамоніторинг","аналіз згадок бренду"]:["звіт по медіа","конкурентний аналіз бренду"])[k]
+    keyword:(r.project==="getbuzz"?["моніторинг соцмереж","моніторинг бренду"]:r.project==="hub"?["медіамоніторинг","аналіз згадок бренду"]:["звіт по медіа","конкурентний аналіз бренду"])[k] ?? "—"
   })));
 const QUERIES: DemoFact[] = KEYWORDS.map((r,i)=>({
   ...r,key:r.key+"-query",query:i%2?"сервіс моніторингу бренду":"аналіз інформаційного поля",
