@@ -73,7 +73,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             {error === "verify_email" && (
               <div className="configNotice authInviteNotice">
                 Для доступу до рекламної статистики потрібно один раз підтвердити email.
-                Якщо листа немає, вийди з поточного сеансу й увійди ще раз: Neon Auth надішле посилання підтвердження.
+                Введи свою пошту у форму праворуч, натисни «Надіслати код» і введи код із листа.
                 Перевір також папку «Спам».
               </div>
             )}
@@ -88,6 +88,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             initialEmail={initialEmail}
             initialMode={initialMode}
             ownerActivation={ownerNeedsActivation}
+            verificationRequired={error === "verify_email"}
           />
         </section>
       </main>
