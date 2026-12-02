@@ -48,7 +48,7 @@ function videoDimensions(source:Channel,campaign:string,creative:string){
   const format=source==="meta"
     ? /reels|рілс|рілси/.test(name) ? "Instagram Reels" : "Meta відео / інше"
     : /shorts|шортс/.test(name) ? "YouTube Shorts" : "YouTube відео / інше";
-  const episode=name.match(/(?:випуск|episode|епізод|\\bep\\b)[\\s#№-]*(\\d+)/i);
+  const episode=name.match(/(?:випуск|episode|епізод|\bep\b)[\s#№-]*(\d+)/i);
   return {format,episode:episode?.[1] ? "Випуск #"+episode[1] : "—"};
 }
 function chooseValue(row:Row,dim:Dim) {
