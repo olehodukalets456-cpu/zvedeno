@@ -134,27 +134,35 @@ export function AuthForm({
           {mode === "sign-up" ? "Створи пароль" : "Пароль"}
           <input name="password" type="password" autoComplete={mode === "sign-up" ? "new-password" : "current-password"} minLength={8} required placeholder="Мінімум 8 символів" />
         </label>
-        {message && <div className="errorNotice">{message}</div>}
+        {message && <div className={/підтверджено|надіслано/i.test(message) ? "successNotice" : "errorNotice"} role="status">{message}</div>}
+        {(mode === "sign-in" || otpMode) && (
+          <section className="authOtpPanel" aria-label="Підтвердження пошти">
+            <strong>Підтвердження email</strong>
+            <p>Код уже прийшов? Встав його нижче. Повторно надсилати не потрібно.</p>
+            <label className="fieldLabel">
+              Код із листа
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                name="emailOtp"
+                placeholder="Введи код підтвердження"
+                value={otp}
+                onChange={(event) => setOtp(event.target.value.trim())}
+              />
+            </label>
+            <button className="primaryButton aiPrimary authOtpSubmit" type="button" onClick={verifyCode} disabled={otpPending || !otp.trim()}>
+              {otpPending ? "Перевірка…" : "Підтвердити код"}
+            </button>
+            <button className="authOtpResend" type="button" onClick={sendVerificationCode} disabled={otpPending}>
+              Не отримав код? Надіслати новий
+            </button>
+          </section>
+        )}
         <button className="primaryButton aiPrimary authSubmit" type="submit" disabled={pending}>
           {pending ? "Зачекай…" : mode === "sign-up" ? "Створити й увійти" : "Увійти"}
         </button>
       </form>
-
-      {otpMode && (
-        <div className="authActivationHint" style={{ display: "grid", gap: 10, marginTop: 14 }}>
-          <strong>Підтвердження email</strong>
-          <span>Один раз отримай код на {email || "свою пошту"} та введи його тут. Зазвичай це займає лише кілька кліків.</span>
-          <button className="secondaryButton aiSecondary" type="button" onClick={sendVerificationCode} disabled={otpPending}>
-            {otpPending ? "Надсилаємо…" : "Надіслати код на email"}
-          </button>
-          <label className="fieldLabel">Код із листа
-            <input type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="Код підтвердження" value={otp} onChange={(event) => setOtp(event.target.value)} />
-          </label>
-          <button className="primaryButton aiPrimary" type="button" onClick={verifyCode} disabled={otpPending || !otp.trim()}>
-            Підтвердити email
-          </button>
-        </div>
-      )}
 
       <p className="authFootnote">
         Після входу відкриється кабінет проєктів. Доступ отримують лише email, які вже додані до workspace.
