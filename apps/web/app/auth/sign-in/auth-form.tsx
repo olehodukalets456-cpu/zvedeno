@@ -14,7 +14,7 @@ type AuthFormProps = {
 };
 
 function friendlyError(message: string): string {
-  if (/email.*(verif|confirm)|verif.*email|unverified/i.test(message)) return "Підтверди email за посиланням у листі від Neon Auth. Якщо листа немає, спробуй увійти ще раз і перевір «Спам».";
+  if (/email.*(verif|confirm)|verif.*email|unverified/i.test(message)) return "Підтверди email кодом із листа від Neon Auth. Натисни «Надіслати код» нижче. Якщо листа немає, перевір «Спам».";
   if (/invalid origin/i.test(message)) return "Домен авторизації ще не дозволений. Онови сторінку й повтори спробу.";
   if (/invalid.*password|incorrect.*password|invalid credentials/i.test(message)) return "Неправильний email або пароль.";
   if (/already exists|already registered/i.test(message)) return "Кабінет із цим email уже створений. Перемкнись на «Увійти».";
