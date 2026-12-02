@@ -17,6 +17,7 @@ export type CurrentWorkspaceUser = {
 
 export type WorkspaceAccess =
   | { status: "anonymous" }
+  | { status: "email_unverified"; email: string }
   | { status: "not_member"; email: string }
   | { status: "workspace_missing"; email: string }
   | { status: "allowed"; user: CurrentWorkspaceUser };
@@ -34,6 +35,11 @@ export async function currentWorkspaceAccess(): Promise<WorkspaceAccess> {
   const authUser = session?.user;
   const email = authUser?.email?.trim().toLocaleLowerCase("en-US");
   if (!authUser || !email) return { status: "anonymous" };
+  // Neon Auth / Better Auth email verification is mandatory for private reports.
+  // Fail closed if the provider stops supplying the verified flag.
+  if ((authUser as { emailVerified?: boolean }).emailVerified !== true) {
+    return { status: "email_unverified", email };
+  }
 
   const fallbackName = email.split("@")[0] || "Zvedeno user";
   const { db, pool } = createDatabase();
