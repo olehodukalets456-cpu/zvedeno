@@ -399,7 +399,19 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
         const today = options.dateTo ?? isoDate();
         const configuredStart = options.dateFrom ?? config.startDate ?? daysBefore(today, 90);
         const lookbackDays = Math.max(1, Number(config.lookbackDays ?? process.env.SYNC_LOOKBACK_DAYS ?? 28));
-        const dateFrom = options.fullBackfill
+        const [previousSuccess] = await db
+          .select({ id: syncRuns.id })
+          .from(syncRuns)
+          .where(and(
+            eq(syncRuns.projectId, pair.projectId),
+            eq(syncRuns.adAccountId, pair.accountId),
+            eq(syncRuns.jobType, "meta_sync"),
+            eq(syncRuns.status, "succeeded")
+          ))
+          .limit(1);
+        // A newly imported direction must backfill its entire configured history,
+        // even if it was added more than 35 days after its reporting start date.
+        const dateFrom = options.fullBackfill || !previousSuccess
           ? configuredStart
           : laterDate(configuredStart, daysBefore(today, lookbackDays));
 
