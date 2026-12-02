@@ -9,7 +9,7 @@ function patchFile(path, transform) {
   console.log(`Migrated production origin in ${path}`);
 }
 
-const runtimeOriginHelper = `function runtimeOrigin(request: NextRequest | undefined) {\\n  const origin = process.env.APP_URL ?? request?.nextUrl?.origin ?? "http://localhost:3000";\\n  return origin.endsWith("/") ? origin.slice(0, -1) : origin;\\n}\\n\\n`;
+const runtimeOriginHelper = `function runtimeOrigin(request: NextRequest | undefined) {\n  const origin = process.env.APP_URL ?? request?.nextUrl?.origin ?? "http://localhost:3000";\n  return origin.endsWith("/") ? origin.slice(0, -1) : origin;\n}\n\n`;
 
 patchFile("apps/web/app/setup/page.tsx", (source) =>
   source.replace('  "META_REDIRECT_URI",\n', "")
