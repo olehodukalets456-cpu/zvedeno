@@ -94,7 +94,7 @@ export default async function UsersPage({ searchParams }: UsersPageProps) {
             ) : <div className="configNotice">Додавати людей можуть лише owner або admin.</div>}
             <p className="teamAuthNote">
               Після цього надішли людині посилання <strong>traffb.online/auth/sign-in?mode=sign-up</strong>.
-              Вона задає власний пароль і підтверджує email за посиланням у листі. Адміністратори не бачать паролі.
+              Вона задає власний пароль і підтверджує email кодом із листа. Адміністратори не бачать паролі.
             </p>
           </article>
         </section>
