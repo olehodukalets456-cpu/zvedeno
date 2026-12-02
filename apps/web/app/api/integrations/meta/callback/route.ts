@@ -11,6 +11,7 @@ import {
 } from "@zvedeno/database";
 import { encryptSecret } from "@zvedeno/shared";
 import { discoverMetaAdAccounts } from "../../../../../lib/meta-account-discovery";
+import { ensureLooqmeProjects } from "../../../../../lib/looqme-setup";
 
 type MetaTokenResponse = {
   access_token: string;
@@ -267,8 +268,19 @@ export async function GET(request: NextRequest) {
         });
     }
 
+    // The user connects Facebook once; the four LOOQME directions are then
+    // provisioned automatically if this Meta account is among their permissions.
+    // Do not block OAuth success if provisioning fails: the import button remains available.
+    let looqmeReady = false;
+    try {
+      looqmeReady = await ensureLooqmeProjects(workspace.id);
+    } catch (setupError) {
+      console.error("LOOQME auto-provisioning failed after Meta OAuth", setupError);
+    }
+
     const response = NextResponse.redirect(appUrl("/setup/accounts", {
       meta: "connected",
+      ...(looqmeReady ? { looqme: "prepared" } : {}),
       accounts: String(discovery.accounts.length),
       direct: String(discovery.directCount),
       businesses: String(discovery.businessCount),
