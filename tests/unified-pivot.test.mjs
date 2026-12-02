@@ -67,8 +67,15 @@ test("only verified mapped conversion events can be combined", () => {
     resultDefinitionId: "verified_registration"
   });
   assert.equal(result.total.metrics.spend, 100);
-  assert.equal(result.total.metrics.conversions, 10);
-  assert.equal(result.total.metrics.cpa, 10);
+  assert.equal(result.total.metrics.conversions, null);
+  assert.equal(result.total.metrics.cpa, null);
+  const bySource = pivotAdPerformance([meta, { ...google, resultDefinitionId: "video_view" }], {
+    projectId: "getbuzz", grain: "ad_day", dimensions: ["source"],
+    resultDefinitionId: "verified_registration"
+  });
+  const metaOnly = bySource.rows.find(row => row.values[0] === "meta");
+  assert.equal(metaOnly.metrics.conversions, 10);
+  assert.equal(metaOnly.metrics.cpa, 4);
   const unlabelled = pivotAdPerformance([meta, google], {
     projectId: "getbuzz", grain: "ad_day", dimensions: []
   });
@@ -92,4 +99,14 @@ test("the pivot rejects incompatible dimensions, currencies, and duplicate facts
   assert.throws(() => pivotAdPerformance([meta, meta], {
     projectId: "getbuzz", grain: "ad_day", dimensions: []
   }), /Duplicate ad fact/);
+});
+
+test("Meta and Google video views cannot be added as the same metric", () => {
+  const result = pivotAdPerformance([
+    { ...meta, metrics: { ...meta.metrics, videoViews: 100 } },
+    { ...google, metrics: { ...google.metrics, videoViews: 200 } }
+  ], { projectId: "getbuzz", grain: "ad_day", dimensions: ["source"] });
+  assert.equal(result.total.metrics.videoViews, null);
+  assert.equal(result.rows.find(row => row.values[0] === "meta").metrics.videoViews, 100);
+  assert.equal(result.rows.find(row => row.values[0] === "google_ads").metrics.videoViews, 200);
 });
