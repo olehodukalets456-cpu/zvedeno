@@ -3,6 +3,7 @@ import { belongsToLooqmeDirection, classifyLooqmeCampaign, isLooqmeDirection, no
 import {
   adAccounts,
   adMediaAssets,
+  archiveCreativeImages,
   ads,
   adSets,
   campaigns,
@@ -131,6 +132,9 @@ export type MetaSyncSummary = {
   errors: number;
 };
 
+// thumbnail_url defaults to 64×64; ask Meta for a large one (falls back if rejected).
+const HIRES_AD_FIELDS =
+  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative.thumbnail_width(720).thumbnail_height(720){id,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec}";
 const ENRICHED_AD_FIELDS =
   "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec}";
 const BASIC_AD_FIELDS =
@@ -370,6 +374,22 @@ function inferAssetType(creative: MetaCreative | undefined): "image" | "video" |
   if (creative.asset_feed_spec) return "carousel";
   if (creative.image_url || creative.thumbnail_url) return "image";
   return "unknown";
+}
+
+/** Full-size source first: image, video cover, link picture; the thumbnail is the last resort. */
+function bestCreativeImage(creative: MetaCreative | undefined): string | undefined {
+  if (!creative) return undefined;
+  const spec = (creative.object_story_spec ?? {}) as {
+    video_data?: { image_url?: string };
+    link_data?: { picture?: string; image_url?: string };
+    photo_data?: { url?: string };
+  };
+  return creative.image_url
+    ?? spec.video_data?.image_url
+    ?? spec.link_data?.image_url
+    ?? spec.link_data?.picture
+    ?? spec.photo_data?.url
+    ?? creative.thumbnail_url;
 }
 
 function extractVideoId(creative: MetaCreative | undefined): string | undefined {
@@ -684,6 +704,8 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
         }
 
         const adMap = new Map<string, { adId: string; assetId: string }>();
+        const assetByName = new Map<string, string>();
+        const previews = new Map<string, string>();
         const saveAd = async (ad: MetaAd, campaignId: string, adSetId: string) => {
           const normalizedName = normalizeCreativeName(ad.name);
           const [savedAd] = await db
@@ -718,7 +740,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             .returning({ id: ads.id });
           if (!savedAd) throw new Error(`Failed to save Meta ad ${ad.id}`);
 
-          const thumbnail = ad.creative?.thumbnail_url ?? ad.creative?.image_url;
+          const thumbnail = bestCreativeImage(ad.creative);
           const [asset] = await db
             .insert(mediaAssets)
             .values({
@@ -756,12 +778,14 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
 
           const entry = { adId: savedAd.id, assetId: asset.id };
           adMap.set(ad.id, entry);
+          assetByName.set(normalizedName, asset.id);
+          if (thumbnail) previews.set(asset.id, thumbnail);
           return entry;
         };
 
         const adList = await collectWithFieldFallback<MetaAd>(
           fetchCache, client, `${account}/ads`, { limit: "500" },
-          [ENRICHED_AD_FIELDS, BASIC_AD_FIELDS, MINIMAL_AD_FIELDS], "ads", warnings
+          [HIRES_AD_FIELDS, ENRICHED_AD_FIELDS, BASIC_AD_FIELDS, MINIMAL_AD_FIELDS], "ads", warnings
         );
         for (const ad of adList) {
           const campaignId = campaignMap.get(ad.campaign_id);
@@ -858,6 +882,28 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             });
         }
 
+        // Archived ads are missing from the default /ads list, so their previews
+        // were never refreshed. One optional read; failures never fail the sync.
+        try {
+          const archived = await collectWithFieldFallback<MetaAd>(
+            fetchCache, client, `${account}/ads`,
+            { limit: "500", filtering: JSON.stringify([{ field: "effective_status", operator: "IN", value: ["ARCHIVED"] }]) },
+            [HIRES_AD_FIELDS, ENRICHED_AD_FIELDS], "archived_ads", warnings
+          );
+          for (const ad of archived) {
+            const assetId = assetByName.get(normalizeCreativeName(ad.name));
+            const url = bestCreativeImage(ad.creative);
+            if (!assetId || !url || previews.has(assetId)) continue;
+            previews.set(assetId, url);
+            await db.update(mediaAssets).set({ thumbnailUrl: url, updatedAt: now }).where(eq(mediaAssets.id, assetId));
+          }
+        } catch (error) {
+          warnings.push({ stage: "archived_ads", attemptedFields: "creative", error: errorMessage(error) });
+        }
+        const archivedPreviews = await archiveCreativeImages(
+          pool, pair.workspaceId, Array.from(previews, ([assetId, url]) => ({ assetId, url }))
+        );
+
         // The whole window [dateFrom, today] was re-read successfully. Facts in it
         // that Meta no longer returns for this project (campaign renamed into
         // another direction, ad removed, data revised) are stale and would be
@@ -895,6 +941,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               account: pair.externalAccountId,
               adsReceived,
               staleRemoved: removed.length,
+              previews: archivedPreviews,
               unclassified: unclassifiedList,
               warnings
             }

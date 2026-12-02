@@ -74,10 +74,10 @@ main.kt {
 /* table */
 .ktTableWrap { margin: 10px 12px 0; border: 1px solid var(--kt-line); border-radius: 6px; overflow: auto; max-height: calc(100vh - 210px); background: var(--kt-panel); }
 .ktTable { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
-.ktTable th, .ktTable td { height: 30px; padding: 0 10px; border-bottom: 1px solid var(--kt-line); white-space: nowrap; }
+.ktTable th, .ktTable td { height: 34px; padding: 0 10px; border-bottom: 1px solid var(--kt-line); white-space: nowrap; }
 .ktTable thead th { position: sticky; top: 0; z-index: 3; background: var(--kt-panel-2); color: var(--kt-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; text-align: left; }
 .ktTable thead th a:hover { color: var(--kt-text); }
-.ktTable .ktTotal td { position: sticky; top: 30px; z-index: 2; background: #262c36; font-weight: 700; color: #fff; border-bottom: 1px solid var(--kt-line-2); }
+.ktTable .ktTotal td { position: sticky; top: 34px; z-index: 2; background: #262c36; font-weight: 700; color: #fff; border-bottom: 1px solid var(--kt-line-2); }
 .ktTable .ktTotal small { color: var(--kt-muted); font-weight: 500; margin-left: 6px; }
 .ktTable th.ktNum, .ktTable td.ktNum { text-align: right; }
 .ktTable td.ktMixed { color: var(--kt-muted); cursor: help; }
@@ -97,11 +97,9 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktSrc { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 6px; border-radius: 3px; font-size: 9px; font-weight: 800; color: #fff; vertical-align: middle; }
 .ktSrcM { background: var(--kt-meta); }
 .ktSrcG { background: var(--kt-google); color: #241400; }
-.ktThumb { position: relative; display: inline-block; width: 26px; height: 26px; margin: 0 8px 0 2px; border-radius: 3px; vertical-align: middle; background: var(--kt-panel-2); border: 1px solid var(--kt-line-2); }
+.ktThumb { position: relative; display: inline-block; width: 30px; height: 30px; margin: 0 8px 0 2px; border-radius: 3px; vertical-align: middle; background: var(--kt-panel-2); border: 1px solid var(--kt-line-2); }
 .ktThumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 3px; display: block; }
-.ktThumb:hover img { position: absolute; left: 30px; top: -60px; width: 180px; height: auto; max-height: 240px; object-fit: contain; z-index: 30; background: #000; box-shadow: 0 10px 30px rgba(0,0,0,.6); border-radius: 4px; }
 .ktThumbEmpty { opacity: .5; }
-.ktTable tbody tr:has(.ktThumb:hover) td.ktName { overflow: visible; z-index: 5; }
 .ktEmpty { padding: 40px; text-align: center; color: var(--kt-muted); }
 .ktFoot { margin: 8px 14px 0; color: var(--kt-muted); font-size: 12px; }
 
@@ -112,3 +110,6 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 }
 .ktTable .ktTotal td.ktName { background: #262c36; }
 .ktTable thead th.ktName { background: var(--kt-panel-2); }
+.ktThumb img { cursor: zoom-in; }
+.ktPreview { position: fixed; z-index: 100; pointer-events: none; padding: 4px; background: #0b0d10; border: 1px solid var(--kt-line-2, #363d4a); border-radius: 6px; box-shadow: 0 16px 40px rgba(0,0,0,.6); }
+.ktPreview img { display: block; max-width: 360px; max-height: 480px; border-radius: 4px; }

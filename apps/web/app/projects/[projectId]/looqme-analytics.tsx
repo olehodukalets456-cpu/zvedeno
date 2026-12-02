@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
-import { createDatabase } from "@zvedeno/database";
+import { createDatabase, ensureCreativeImagesTable } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, METRICS, PRESETS, VIDEO_METRICS,
   formatMetric, kyivDate, metaResultRule, metaResultValue, optionalNumber, pivot,
@@ -146,14 +146,17 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
 
     // ── Meta: ad × day facts ──
     if (source !== "google") {
+      await ensureCreativeImagesTable(pool);
       const meta = await pool.query<{
         date: string; campaign: string | null; ad_group: string | null; creative: string | null;
-        image: string | null; archived_image: string | null; account: string; account_currency: string | null;
+        image: string | null; archived_image: string | null; stored_at: number | null; asset_id: string | null;
+        account: string; account_currency: string | null;
         project_name: string; project_slug: string; optimization_goal: string | null; promoted_object: PromotedObject;
         metrics: Record<string, unknown>;
       }>(`SELECT d.insight_date::text AS date, c.name AS campaign, s.name AS ad_group,
             p.name AS project_name, p.slug AS project_slug,
             coalesce(m.canonical_name, a.name) AS creative, m.thumbnail_url AS image, m.archived_media_url AS archived_image,
+            m.id AS asset_id, extract(epoch FROM ci.fetched_at)::bigint AS stored_at,
             aa.external_account_id AS account, coalesce(aa.currency, p.currency) AS account_currency,
             s.optimization_goal, s.raw->'promoted_object' AS promoted_object, d.metrics
           FROM daily_insights d
@@ -161,6 +164,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
           LEFT JOIN ad_sets s ON s.id = d.adset_id
           LEFT JOIN ads a ON a.id = d.ad_id
           LEFT JOIN media_assets m ON m.id = d.media_asset_id
+          LEFT JOIN creative_images ci ON ci.media_asset_id = m.id
           JOIN ad_accounts aa ON aa.id = d.ad_account_id
           JOIN projects p ON p.id = d.project_id AND p.workspace_id = $4::uuid
           WHERE d.project_id = ANY($1::uuid[]) AND d.insight_date BETWEEN $2::date AND $3::date`,
@@ -174,7 +178,10 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
         rows.push({
           date: item.date, source: "meta", account: item.account, project: item.project_name,
           campaign, adGroup: item.ad_group || "—", creative, keyword: "", searchTerm: "",
-          format: videoFormat("meta", campaign, creative), image: item.archived_image || item.image || null,
+          format: videoFormat("meta", campaign, creative),
+          // Own permanent copy first; Meta CDN links expire within days.
+          image: item.stored_at && item.asset_id ? "/api/creative-image/" + item.asset_id + "?v=" + item.stored_at
+            : item.archived_image || item.image || null,
           spend: optionalNumber(m.spend) ?? 0, currency: item.account_currency || "USD",
           impressions: optionalNumber(m.impressions) ?? 0,
           // Link clicks, as in Ads Manager's CPC. "clicks" also counts likes and profile taps.

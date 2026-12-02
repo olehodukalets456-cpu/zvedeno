@@ -198,7 +198,7 @@ async function loadAdExtras(accessToken:string, time:string): Promise<AdExtras> 
     if(row.asset?.resourceName&&id)youtube.set(row.asset.resourceName,id);
   }
   if(youtube.size) {
-    const thumb=(asset?:string)=>{const id=asset?youtube.get(asset):undefined;return id?"https://i.ytimg.com/vi/"+id+"/mqdefault.jpg":undefined;};
+    const thumb=(asset?:string)=>{const id=asset?youtube.get(asset):undefined;return id?"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg":undefined;};
     for(const row of await safe(`SELECT ad_group_ad.ad.id,ad_group_ad.ad.video_responsive_ad.videos,metrics.impressions FROM ad_group_ad WHERE ad_group_ad.ad.type = 'VIDEO_RESPONSIVE_AD' AND ${time}`)) {
       const url=row.adGroupAd?.ad?.videoResponsiveAd?.videos?.map(v=>thumb(v.asset)).find(Boolean);
       if(url)put(row.adGroupAd?.ad?.id,{mediaUrl:url});

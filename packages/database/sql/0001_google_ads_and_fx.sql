@@ -52,3 +52,13 @@ CREATE TABLE IF NOT EXISTS fx_rates (
   fetched_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (currency, rate_date)
 );
+
+-- Permanent creative previews (also auto-created on first use).
+CREATE TABLE IF NOT EXISTS creative_images (
+  media_asset_id uuid PRIMARY KEY REFERENCES media_assets(id) ON DELETE CASCADE,
+  workspace_id uuid NOT NULL,
+  source_url text NOT NULL,
+  content_type text NOT NULL,
+  bytes bytea NOT NULL,
+  fetched_at timestamptz NOT NULL DEFAULT now()
+);

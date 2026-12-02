@@ -54,8 +54,44 @@ export function TreeController({ tableId }: { tableId: string }) {
       if (!row || !row.querySelector("[data-toggle]")) return;
       setOpen(row, !row.classList.contains("isOpen"));
     }
+    // Large creative preview that floats above the table instead of being clipped by it.
+    const preview = document.createElement("div");
+    preview.className = "ktPreview";
+    preview.hidden = true;
+    const previewImg = document.createElement("img");
+    preview.appendChild(previewImg);
+    document.body.appendChild(preview);
+    function place(event: MouseEvent) {
+      const width = preview.offsetWidth || 368, height = preview.offsetHeight || 488;
+      let left = event.clientX + 18, top = event.clientY - height / 2;
+      if (left + width > window.innerWidth - 8) left = event.clientX - width - 18;
+      top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+      preview.style.left = left + "px";
+      preview.style.top = top + "px";
+    }
+    function onOver(event: MouseEvent) {
+      const img = (event.target as HTMLElement).closest<HTMLImageElement>(".ktThumb img");
+      if (!img || !table!.contains(img)) return;
+      previewImg.src = img.currentSrc || img.src;
+      preview.hidden = false;
+      place(event);
+    }
+    function onMove(event: MouseEvent) { if (!preview.hidden) place(event); }
+    function onOut(event: MouseEvent) {
+      if ((event.target as HTMLElement).closest(".ktThumb img")) preview.hidden = true;
+    }
+    previewImg.addEventListener("load", () => { if (!preview.hidden) preview.style.visibility = "visible"; });
     document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
+    table.addEventListener("mouseover", onOver);
+    table.addEventListener("mousemove", onMove);
+    table.addEventListener("mouseout", onOut);
+    return () => {
+      document.removeEventListener("click", onClick);
+      table.removeEventListener("mouseover", onOver);
+      table.removeEventListener("mousemove", onMove);
+      table.removeEventListener("mouseout", onOut);
+      preview.remove();
+    };
   }, [tableId]);
   return null;
 }
