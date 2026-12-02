@@ -1,0 +1,231 @@
+import { createHash } from "node:crypto";
+import { createDatabase } from "@zvedeno/database";
+import { decryptSecret } from "@zvedeno/shared";
+import { classifyLooqmeCampaign, LOOQME_PROJECTS } from "@zvedeno/classification";
+
+type FieldMap = Record<string, unknown>;
+type GoogleRow = {
+  campaign?: { id?: string; name?: string; advertisingChannelType?: string };
+  adGroup?: { id?: string; name?: string };
+  adGroupAd?: { ad?: { id?: string; name?: string; type?: string; videoAd?: FieldMap; responsiveSearchAd?: FieldMap } };
+  adGroupCriterion?: { criterionId?: string; keyword?: { text?: string; matchType?: string } };
+  searchTermView?: { searchTerm?: string };
+  segments?: { date?: string };
+  metrics?: { costMicros?: string; clicks?: string; impressions?: string; conversions?: string; conversionsValue?: string; videoViews?: string };
+  customer?: { currencyCode?: string };
+};
+type Batch = { results?: GoogleRow[] };
+type Grain = "campaign_day" | "ad_day" | "keyword_day" | "search_term_day";
+type Stored = {
+  projectId: string; customerId: string; grain: Grain; factKey: string; reportDate: string;
+  campaignId: string; campaignName: string; adGroupId: string | null; adGroupName: string | null;
+  adId: string | null; adName: string | null; creativeName: string | null;
+  keywordText: string | null; searchTerm: string | null; format: string | null; mediaUrl: string | null;
+  currency: string; spend: number; impressions: number; clicks: number;
+  conversions: number | null; conversionValue: number | null; videoViews: number | null; raw: FieldMap;
+};
+
+const API_VERSION = process.env.GOOGLE_ADS_API_VERSION ?? "v26";
+const CUSTOMER_ID = (process.env.GOOGLE_ADS_CUSTOMER_ID ?? "8116290737").replace(/\\D/g, "");
+
+function number(value: unknown): number {
+  const num = Number(value ?? 0);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function secretFreeError(status: number, payload: string) {
+  // Error details should never contain OAuth tokens.
+  const error = payload.includes("CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION")
+    ? "Google Ads API Explorer access is not approved for production yet"
+    : payload.includes("AUTHORIZATION_ERROR") ? "Google Ads authorization error; check Explorer access and account user permissions"
+    : payload.includes("INVALID_ARGUMENT") ? "Unsupported Google Ads report fields (GAQL)"
+    : "Google Ads API request failed";
+  return new Error(error + " (HTTP " + status + ")");
+}
+
+async function exchangeToken(refreshToken: string): Promise<string> {
+  const id = process.env.GOOGLE_CLIENT_ID, secret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!id || !secret) throw new Error("Google Cloud OAuth credentials missing");
+  const result = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token", refresh_token: refreshToken,
+      client_id: id, client_secret: secret
+    })
+  });
+  if (!result.ok) throw new Error("Google OAuth refresh failed; reconnect your account");
+  const json = await result.json() as { access_token?: string };
+  if (!json.access_token) throw new Error("Google OAuth refresh returned no access token");
+  return json.access_token;
+}
+
+async function searchStream(accessToken: string, customerId: string, query: string): Promise<GoogleRow[]> {
+  const response = await fetch(`https://googleads.googleapis.com/${API_VERSION}/customers/${customerId}/googleAds:searchStream`, {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + accessToken,
+      "Content-Type": "application/json",
+      ...(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID ? {
+        "login-customer-id": process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID.replace(/\\D/g, "")
+      } : {})
+    },
+    body: JSON.stringify({ query }),
+    cache: "no-store"
+  });
+  if (!response.ok) throw secretFreeError(response.status, await response.text());
+  const batches = await response.json() as Batch[];
+  if (!Array.isArray(batches)) throw new Error("Unexpected Google Ads reporting response");
+  return batches.flatMap(batch => batch.results ?? []);
+}
+
+function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, currency: string): Stored | null {
+  const campaignId = String(row.campaign?.id ?? "");
+  const campaignName = row.campaign?.name ?? "";
+  const direction = classifyLooqmeCampaign(campaignName);
+  const projectId = direction && projects.get(direction);
+  const date = row.segments?.date;
+  if (!projectId || !campaignId || !date) return null;
+  const adGroupId = row.adGroup?.id ? String(row.adGroup.id) : null;
+  const ad = row.adGroupAd?.ad;
+  const adId = ad?.id ? String(ad.id) : null;
+  const keywordText = row.adGroupCriterion?.keyword?.text ?? null;
+  const term = row.searchTermView?.searchTerm ?? null;
+  const name = grain === "ad_day" ? (ad?.name || ad?.type || adId || "Google Ad") : null;
+  const entity = grain === "campaign_day" ? campaignId
+    : grain === "ad_day" ? (adId || "")
+    : grain === "keyword_day" ? String(row.adGroupCriterion?.criterionId ?? "")
+    : term || "";
+  if (!entity) return null;
+  const identity = [CUSTOMER_ID,grain,date,campaignId,adGroupId || "",entity].join("|");
+  const factKey = createHash("sha256").update(identity).digest("hex");
+  const m=row.metrics ?? {};
+  return {
+    projectId,customerId:CUSTOMER_ID,grain,factKey,reportDate:date,
+    campaignId,campaignName,adGroupId,adGroupName:row.adGroup?.name ?? null,
+    adId,adName:name,creativeName:name,keywordText,searchTerm:term,
+    format:ad?.type ?? row.campaign?.advertisingChannelType ?? null,
+    mediaUrl:null,currency,spend:number(m.costMicros)/1e6,
+    impressions:number(m.impressions),clicks:number(m.clicks),
+    conversions:m.conversions !== undefined ? number(m.conversions) : null,
+    conversionValue:m.conversionsValue !== undefined ? number(m.conversionsValue) : null,
+    videoViews:m.videoViews !== undefined ? number(m.videoViews) : null,
+    raw:row as FieldMap
+  };
+}
+
+async function persistRows(pool:ReturnType<typeof createDatabase>["pool"], workspaceId:string, rows:Stored[]) {
+  const chunkSize=100;
+  for(let i=0;i<rows.length;i+=chunkSize) {
+    const chunk=rows.slice(i,i+chunkSize);
+    await pool.query(`
+       INSERT INTO google_ads_daily_facts (
+          workspace_id,project_id,customer_id,grain,fact_key,report_date,
+          campaign_id,campaign_name,ad_group_id,ad_group_name,ad_id,ad_name,
+          creative_name,keyword_text,search_term,format,media_url,currency,
+          spend,impressions,clicks,conversions,conversion_value,video_views,raw)
+       SELECT $1::uuid,
+          item.project_id::uuid,item.customer_id,item.grain,item.fact_key,item.report_date::date,
+          item.campaign_id,item.campaign_name,item.ad_group_id,item.ad_group_name,
+          item.ad_id,item.ad_name,item.creative_name,item.keyword_text,item.search_term,item.format,
+          item.media_url,item.currency,item.spend::numeric,item.impressions::bigint,
+          item.clicks::bigint,item.conversions::numeric,item.conversion_value::numeric,
+          item.video_views::bigint,item.raw
+       FROM jsonb_to_recordset($2::jsonb) AS item(
+          project_id text,customer_id text,grain text,fact_key text,report_date text,
+          campaign_id text,campaign_name text,ad_group_id text,ad_group_name text,
+          ad_id text,ad_name text,creative_name text,keyword_text text,search_term text,
+          format text,media_url text,currency text,spend numeric,impressions bigint,
+          clicks bigint,conversions numeric,conversion_value numeric,video_views bigint,raw jsonb)
+       ON CONFLICT(workspace_id,customer_id,grain,fact_key) DO UPDATE SET
+          project_id=EXCLUDED.project_id,campaign_name=EXCLUDED.campaign_name,
+          ad_group_name=EXCLUDED.ad_group_name,ad_name=EXCLUDED.ad_name,
+          creative_name=EXCLUDED.creative_name,keyword_text=EXCLUDED.keyword_text,
+          search_term=EXCLUDED.search_term,format=EXCLUDED.format,media_url=EXCLUDED.media_url,
+          currency=EXCLUDED.currency,spend=EXCLUDED.spend,impressions=EXCLUDED.impressions,
+          clicks=EXCLUDED.clicks,conversions=EXCLUDED.conversions,
+          conversion_value=EXCLUDED.conversion_value,video_views=EXCLUDED.video_views,
+          raw=EXCLUDED.raw,updated_at=now()`,
+       [workspaceId,JSON.stringify(chunk.map(x=>({
+         project_id:x.projectId,customer_id:x.customerId,grain:x.grain,fact_key:x.factKey,
+         report_date:x.reportDate,campaign_id:x.campaignId,campaign_name:x.campaignName,
+         ad_group_id:x.adGroupId,ad_group_name:x.adGroupName,ad_id:x.adId,ad_name:x.adName,
+         creative_name:x.creativeName,keyword_text:x.keywordText,search_term:x.searchTerm,
+         format:x.format,media_url:x.mediaUrl,currency:x.currency,spend:x.spend,
+         impressions:x.impressions,clicks:x.clicks,conversions:x.conversions,
+         conversion_value:x.conversionValue,video_views:x.videoViews,raw:x.raw
+       })))]
+    );
+  }
+}
+
+export async function syncGoogleAdsWorkspace(workspaceId:string) {
+  const {pool}=createDatabase();
+  try {
+    const connection = await pool.query<{customer_id:string; encrypted_refresh_token:string}>(
+      "SELECT customer_id,encrypted_refresh_token FROM google_ads_auth WHERE workspace_id=$1 AND customer_id=$2 AND status IN ('active','error') LIMIT 1",
+      [workspaceId,CUSTOMER_ID]
+    );
+    if (!connection.rows[0]) throw new Error("Google Ads account not authorized; connect Google Ads first");
+    const accessToken=await exchangeToken(decryptSecret(connection.rows[0].encrypted_refresh_token));
+    const projectRows=await pool.query<{id:string;slug:string}>(
+      "SELECT id,slug FROM projects WHERE workspace_id=$1 AND slug = ANY($2::text[]) AND archived=false",
+      [workspaceId,LOOQME_PROJECTS.map(p=>p.slug)]
+    );
+    const projects=new Map(LOOQME_PROJECTS.map(direction=>[
+      direction.key,projectRows.rows.find(row=>row.slug===direction.slug)?.id || ""
+    ]));
+    if (projects.size!==4 || [...projects.values()].some(value=>!value)) {
+      throw new Error("LOOQME directions are not provisioned");
+    }
+    const currencyRows=await searchStream(accessToken,CUSTOMER_ID,
+      "SELECT customer.id,customer.currency_code FROM customer LIMIT 1");
+    const currency=currencyRows[0]?.customer?.currencyCode || "USD";
+    // The account launched in late 2026; backfill from Nov 1. 
+    // Keep a 35-day rolling window to capture delayed conversions.
+    const today=new Date().toISOString().slice(0,10);
+    const from="2026-11-01";
+    const time=`segments.date BETWEEN '${from}' AND '${today}'`;
+    const q: Record<Grain,string> = {
+      campaign_day:`SELECT segments.date,campaign.id,campaign.name,campaign.advertising_channel_type,
+        metrics.impressions,metrics.clicks,metrics.cost_micros,metrics.conversions,
+        metrics.conversions_value FROM campaign WHERE ${time}`,
+      ad_day:`SELECT segments.date,campaign.id,campaign.name,ad_group.id,ad_group.name,
+        ad_group_ad.ad.id,ad_group_ad.ad.name,ad_group_ad.ad.type,
+        metrics.impressions,metrics.clicks,metrics.cost_micros,metrics.conversions,
+        metrics.conversions_value FROM ad_group_ad WHERE ${time}`,
+      keyword_day:`SELECT segments.date,campaign.id,campaign.name,ad_group.id,ad_group.name,
+        ad_group_criterion.criterion_id,ad_group_criterion.keyword.text,ad_group_criterion.keyword.match_type,
+        metrics.impressions,metrics.clicks,metrics.cost_micros,metrics.conversions,
+        metrics.conversions_value FROM keyword_view WHERE ${time}`,
+      search_term_day:`SELECT segments.date,campaign.id,campaign.name,ad_group.id,ad_group.name,
+        search_term_view.search_term,metrics.impressions,metrics.clicks,metrics.cost_micros,
+        metrics.conversions,metrics.conversions_value FROM search_term_view WHERE ${time}`
+    };
+    const counts:Record<Grain,number>={campaign_day:0,ad_day:0,keyword_day:0,search_term_day:0};
+    const warnings:string[]=[];
+    for(const grain of ["campaign_day","ad_day","keyword_day","search_term_day"] as Grain[]) {
+      try {
+        const raw=await searchStream(accessToken,CUSTOMER_ID,q[grain]);
+        const facts=raw.map(row=>classify(row,projects,grain,currency)).filter((x):x is Stored=>x!==null);
+        await persistRows(pool,workspaceId,facts);
+        counts[grain]=facts.length;
+      } catch(error) {
+        if (grain==="campaign_day") throw error;
+        warnings.push(grain+": "+(error instanceof Error ? error.message : "unsupported"));
+      }
+    }
+    await pool.query(
+      "UPDATE google_ads_auth SET status='active',last_error=$3,last_sync_at=now(),updated_at=now() WHERE workspace_id=$1 AND customer_id=$2",
+      [workspaceId,CUSTOMER_ID,warnings.length ? warnings.join("; ").slice(0,1500) : null]
+    );
+    return {counts,currency,warnings};
+  } catch(error) {
+    const message=error instanceof Error?error.message:"Google Ads sync failed";
+    await pool.query("UPDATE google_ads_auth SET status='error',last_error=$3,updated_at=now() WHERE workspace_id=$1 AND customer_id=$2",
+      [workspaceId,CUSTOMER_ID,message.slice(0,1500)]).catch(()=>{});
+    throw error;
+  } finally {
+    await pool.end();
+  }
+}
