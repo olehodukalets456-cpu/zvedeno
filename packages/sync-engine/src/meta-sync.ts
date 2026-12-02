@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { normalizeCreativeName } from "@zvedeno/classification";
+import { belongsToLooqmeDirection, isLooqmeDirection, normalizeCreativeName } from "@zvedeno/classification";
 import {
   adAccounts,
   adMediaAssets,
@@ -104,6 +104,7 @@ type RecipeConfig = {
   lookbackDays?: number;
   includeCreatives?: boolean;
   metrics?: string[];
+  looqmeDirection?: string;
 };
 
 type SyncWarning = {
@@ -413,6 +414,12 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           fields: "id,name,objective,status,effective_status,updated_time",
           limit: "500"
         })) {
+          // Several LOOQME directions share one ad account. Only persist campaigns
+          // belonging to this reporting project to avoid duplicated Meta spend.
+          if (isLooqmeDirection(config.looqmeDirection) &&
+              !belongsToLooqmeDirection(campaign.name, config.looqmeDirection)) {
+            continue;
+          }
           const [saved] = await db
             .insert(campaigns)
             .values({
@@ -575,6 +582,10 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             const localAd = adMap.get(insight.ad_id);
             const campaignId = insight.campaign_id ? campaignMap.get(insight.campaign_id) : undefined;
             const adSetId = insight.adset_id ? adSetMap.get(insight.adset_id) : undefined;
+            // Account-wide Insights are returned even for other LOOQME directions.
+            // Never import those facts into this project and inflate its totals.
+            if (isLooqmeDirection(config.looqmeDirection) &&
+                (!campaignId || !adSetId || !localAd)) return;
             const factKey = [
               pair.projectId,
               pair.accountId,
