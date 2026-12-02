@@ -18,7 +18,7 @@ import {
   type AnalyticsDatePreset
 } from "./analytics/analytics-controls";
 import type { ProjectAIReport } from "../../lib/project-ai";
-import { currentWorkspaceUser } from "../../lib/auth/workspace-user";
+import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
 import { notFound } from "next/navigation";
 
 type ProjectAnalyticsV2Props = {
