@@ -187,7 +187,7 @@ function rowMetrics(facts:DemoFact[],label:string,metrics:MetricName[]){
 }
 function formatCellLabel(label:string,dimension:Dimension,rows:DemoFact[],isOpen:boolean,count:number){
   const isCreative=dimension==="creative"||dimension==="ad";
-  const preview=f=>f.format==="Shorts"?"SHORTS":f.format==="Reels"?"REELS":f.format==="Search"?"ADS":f.format==="Carousel"?"CAR.":"META";
+  const preview=(f:DemoFact)=>f.format==="Shorts"?"SHORTS":f.format==="Reels"?"REELS":f.format==="Search"?"ADS":f.format==="Carousel"?"CAR.":"META";
   return <span className="trackerTreeLabel">
     <span className={"trackerTreeCaret "+(isOpen?"":"isPlaceholder")}>▶</span>
     {isCreative && <span className="trackerTreePreview looqmeCreativeTile">{preview(rows[0]!)}</span>}
