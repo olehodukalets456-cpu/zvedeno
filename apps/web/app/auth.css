@@ -153,7 +153,8 @@
 .authPage .authOtpSubmit { min-height: 42px; }
 .authPage .authOtpResend {
   color: #c3dba5;
-  font: 12px inherit;
+  font-size: 12px;
+  font-family: inherit;
   border: 0;
   background: none;
   cursor: pointer;
