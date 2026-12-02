@@ -328,6 +328,16 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
           className={"savedReportLink "+(tab.id===report.id?"isActive":"")}
           href={tabUrl(project.id,tab.id,googleOnly?"google":source,preset,fromDate,toDate,unified,selectedSlugs,query)}>{tab.label}</Link>)}
       </nav>
+      {unified&&single(query.metaSynced)&&<div className="trackerStatusBar">
+        <span>Meta: <strong>{single(query.metaSynced)==="ok"?"Оновлено":single(query.metaSynced)==="partial"?"Часткове оновлення":"Помилка синхронізації"}</strong></span>
+        <span>Отримано записів: <strong>{single(query.metaRows)||"—"}</strong></span>
+      </div>}
+      {unified&&single(query.googleAds)&&<div className="trackerStatusBar">
+        <span>Google Ads: <strong>{single(query.googleAds)==="synced"?"Імпорт завершено":"OAuth підключено"}</strong></span>
+      </div>}
+      {unified&&single(query.error)&&<div className="trackerStatusBar">
+        <span>Помилка Google Ads: <strong>{single(query.error)}</strong></span>
+      </div>}
       <div className="trackerStatusBar">
         <span>Meta Ads: <strong>112735379517842</strong></span>
         <span>Google Ads: <strong>{googleLabel}</strong></span>
