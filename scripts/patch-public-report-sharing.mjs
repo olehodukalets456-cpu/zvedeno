@@ -45,8 +45,8 @@ function patchProjectAnalyticsV2() {
 
   source = source.replaceAll("tabHref(project.id,", "tabHref(analyticsBasePath,");
   source = source.replace(
-    `<span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>`,
-    `{!publicMode && <span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>}`
+    `{!isLooqme && <span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>}`,
+    `{!publicMode && !isLooqme && <span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>}`
   );
 
   writeFileSync(path, source);
