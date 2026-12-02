@@ -27,6 +27,9 @@ type AnalyticsPageProps = {
 type DimensionKey =
   | "offer"
   | "week"
+  | "month"
+  | "campaign"
+  | "source"
   | "creative"
   | "funnel"
   | "account"
@@ -99,6 +102,9 @@ type ResolvedDateRange = {
 const GROUP_OPTIONS: Array<{ value: DimensionKey; label: string }> = [
   { value: "offer", label: "Офер" },
   { value: "week", label: "Тиждень" },
+  { value: "month", label: "Місяць" },
+  { value: "campaign", label: "Кампанія" },
+  { value: "source", label: "Джерело" },
   { value: "creative", label: "Креатив" },
   { value: "funnel", label: "Воронка" },
   { value: "account", label: "Кабінет" },
@@ -156,6 +162,15 @@ const SAVED_REPORTS: SavedReport[] = [
     sort: "spend",
     order: "desc"
   }
+];
+
+const LOOQME_REPORTS: SavedReport[] = [
+  { key: "overview", label: "Зведення", offer: "", funnel: "", account: "", groups: [], sort: "spend", order: "desc" },
+  { key: "day", label: "По днях", offer: "", funnel: "", account: "", groups: ["date"], sort: "spend", order: "desc" },
+  { key: "month", label: "По місяцях", offer: "", funnel: "", account: "", groups: ["month"], sort: "spend", order: "desc" },
+  { key: "campaign", label: "Кампанії", offer: "", funnel: "", account: "", groups: ["campaign"], sort: "spend", order: "desc" },
+  { key: "creative", label: "Креативи", offer: "", funnel: "", account: "", groups: ["creative"], sort: "spend", order: "desc" },
+  { key: "funnel", label: "Воронки", offer: "", funnel: "", account: "", groups: ["funnel", "creative"], sort: "spend", order: "desc" }
 ];
 
 const DATE_PRESET_LABELS: Array<{ value: DatePresetKey; label: string }> = [
@@ -325,6 +340,9 @@ function sourceDimensions(row: SourceRow): Dimensions {
   return {
     offer: offerFromCampaign(row.campaignName),
     week: weekLabel(row.date),
+    month: row.date.slice(0, 7),
+    campaign: row.campaignName || "Без назви",
+    source: "Meta Ads",
     creative: row.creativeName.trim() || row.adName.trim() || "Без назви",
     funnel: funnelFromCampaign(row.campaignName),
     account: row.accountName || row.accountId,
@@ -615,6 +633,7 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
       .select({
         id: projects.id,
         name: projects.name,
+        slug: projects.slug,
         currency: projects.currency,
         timezone: projects.timezone
       })
@@ -629,8 +648,11 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
     const timeZone = project.timezone || "Europe/Kyiv";
     const datePresets = buildDatePresets(todayInTimeZone(timeZone));
     const range = resolveDateRange(query, datePresets);
+    const isLooqme = project.slug.startsWith("looqme-");
+    const availableReports = isLooqme ? LOOQME_REPORTS : SAVED_REPORTS;
     const activeReportKey = single(query.report);
-    const activeReport = SAVED_REPORTS.find((report) => report.key === activeReportKey);
+    const activeReport = availableReports.find((report) => report.key === activeReportKey) ??
+      (isLooqme ? LOOQME_REPORTS[0] : undefined);
 
     const hasExplicitGroups = GROUP_OPTIONS.some((_, index) => hasQueryKey(query, `group${index + 1}`));
     const groupCandidates = hasExplicitGroups
@@ -732,14 +754,14 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
         ? { ...preset, from: range.from, to: range.to }
         : preset
     ));
-    const resetReport = SAVED_REPORTS.find((report) => report.key === "all");
+    const resetReport = availableReports.find((report) => report.key === (isLooqme ? "overview" : "all"));
     if (!resetReport) throw new Error("Не знайдено базовий пресет звіту");
 
     return (
       <main className="trackerPage">
         <header className="trackerHeader">
           <div className="trackerTitle">
-            <span>ID: {project.id.slice(0, 8).toUpperCase()}</span>
+            <span>ID: {project.id.slice(0, 8).toUpperCase()}{isLooqme ? " · META ADS" : ""}</span>
             <strong>{project.name.toLocaleUpperCase("uk-UA")} · REPORT</strong>
           </div>
           <div className="trackerHeaderActions">
@@ -752,7 +774,7 @@ export default async function AnalyticsPage({ params, searchParams }: AnalyticsP
 
         <nav className="savedReports" aria-label="Збережені звіти">
           <span className="savedReportsLabel">Збережені звіти</span>
-          {SAVED_REPORTS.map((report) => (
+          {availableReports.map((report) => (
             <Link
               className={`savedReportLink ${activeReport?.key === report.key ? "isActive" : ""}`}
               href={reportHref(project.id, report, range)}
