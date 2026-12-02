@@ -24,7 +24,7 @@ export function ProjectNav({ currentProjectId, projects, userLabel, role }: Proj
         <select
           aria-label="Перемкнути проєкт"
           value={currentProjectId}
-          onChange={(event) => router.push(`/projects/${event.target.value}`)}
+          onChange={(event) => router.push(`/projects/${event.target.value}/analytics`)}
         >
           {projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}
         </select>
