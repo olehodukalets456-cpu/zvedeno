@@ -13,12 +13,12 @@ function single(value: string | string[] | undefined): string {
 
 function callbackValue(value: string | string[] | undefined): string {
   const raw = Array.isArray(value) ? value[0] : value;
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/projects";
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/dashboard";
   try {
     const parsed = new URL(raw, "https://zvedeno.local");
-    return parsed.origin === "https://zvedeno.local" ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/projects";
+    return parsed.origin === "https://zvedeno.local" ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/dashboard";
   } catch {
-    return "/projects";
+    return "/dashboard";
   }
 }
 

@@ -23,7 +23,7 @@ function friendlyError(message: string): string {
 }
 
 export function AuthForm({
-  callbackUrl = "/projects",
+  callbackUrl = "/dashboard",
   initialEmail = "",
   initialMode = "sign-in",
   ownerActivation = false,

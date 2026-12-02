@@ -10,6 +10,11 @@ if (!cookieSecret || cookieSecret.length < 32) {
 export const auth = createNeonAuth({
   baseUrl: process.env.NEON_AUTH_BASE_URL ?? provisionedAuthUrl,
   cookies: {
-    secret: cookieSecret
+    secret: cookieSecret,
+    // The SDK default is "strict": the browser then drops the session on every
+    // visit that starts on another site (Telegram/Gmail links, Google and Meta
+    // OAuth callbacks), which looked like random log-outs. "lax" still blocks
+    // cross-site POSTs, so form mutations keep their CSRF protection.
+    sameSite: "lax"
   }
 });
