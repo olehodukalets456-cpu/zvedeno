@@ -88,8 +88,17 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
       }
     }
 
-    const activeProjects = projectRows.filter((project) => !project.archived);
-    const archivedProjects = projectRows.filter((project) => project.archived);
+    // traffb.online is LOOQME's private reporting application, not the
+    // general Zvedeno admin project inventory. Never delete legacy data here.
+    const looqmeOnly = (process.env.APP_URL ?? "").includes("traffb.online");
+    const allowedDirections = new Set(["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"]);
+    const visibleProjects = looqmeOnly
+      ? projectRows.filter((project) => allowedDirections.has(project.slug))
+      : projectRows;
+    const directionOrder = ["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"];
+    const activeProjects = visibleProjects.filter((project) => !project.archived)
+      .sort((a,b) => directionOrder.indexOf(a.slug)-directionOrder.indexOf(b.slug));
+    const archivedProjects = visibleProjects.filter((project) => project.archived);
     const canManage = canManageWorkspace(currentUser);
     const error = single(query.error);
 
@@ -112,13 +121,13 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
         <main className="workspaceDashboard">
           <header className="workspaceDashboardHero">
             <div>
-              <div className="eyebrow">YOUR WORKSPACE</div>
-              <h1>Проєкти, джерела й звіти в одному кабінеті.</h1>
+              <div className="eyebrow">LOOQME · PERFORMANCE</div>
+              <h1>{looqmeOnly ? "GetBuzz · Hub · Reports · THINK" : "Проєкти, джерела й звіти в одному кабінеті."}</h1>
               <p>
-                Відкривай збережені проєкти, перемикайся між ними, керуй джерелами та створюй нові звіти без повторного підключення Meta.
+                Усі чотири напрями використовують один Meta-акаунт, але в кожному звіті бачиш лише свої кампанії, оголошення й креативи. Google Ads підключається окремо.
               </p>
             </div>
-            {canManage && (
+            {canManage && !looqmeOnly && (
               <Link className="primaryButton aiPrimary workspaceCreateProject" href={Number(inventory?.total ?? 0) > 0 ? "/setup/accounts" : "/setup"}>
                 {Number(inventory?.total ?? 0) > 0 ? "+ Новий проєкт" : "Підключити Meta"}
               </Link>
@@ -133,7 +142,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
           {error === "project_not_found" && <div className="errorNotice">Проєкт не знайдений у твоєму workspace або він архівований.</div>}
           {error && !["forbidden", "project_not_found", "looqme_account_missing"].includes(error) && <div className="errorNotice">Не вдалося завершити дію: {error}</div>}
 
-          {canManage && (
+          {canManage && !looqmeOnly && (
             <section className="workspaceEmptyProject aiGlass">
               <div className="eyebrow">LOOQME MIGRATION</div>
               <h2>GetBuzz · LOOQME Hub · Reports · THINK</h2>
@@ -150,7 +159,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
 
           <section className="workspaceSummaryGrid">
             <article><strong>{activeProjects.length}</strong><span>активних проєктів</span></article>
-            <article><strong>{Number(inventory?.total ?? 0)}</strong><span>доступних Meta-кабінетів</span></article>
+            <article><strong>{looqmeOnly ? Number(Boolean(looqmeAccount)) : Number(inventory?.total ?? 0)}</strong><span>підключених Meta-кабінетів LOOQME</span></article>
             <article><strong>{activeProjects.reduce((sum, project) => sum + (insightCounts.get(project.id) ?? 0), 0)}</strong><span>денних фактів у workspace</span></article>
           </section>
 
