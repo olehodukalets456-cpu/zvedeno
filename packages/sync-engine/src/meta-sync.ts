@@ -448,7 +448,10 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             .onConflictDoUpdate({
               target: [campaigns.adAccountId, campaigns.externalCampaignId],
               set: {
-                projectId: pair.projectId,
+                // Campaign identities are shared by four project-scoped reports.
+                // Do NOT reassign this global campaign record on every sync.
+                // Direction isolation is on dailyInsights.projectId and the 
+                // filtered campaign map built above.
                 name: campaign.name,
                 objective: campaign.objective,
                 status: campaign.status,
