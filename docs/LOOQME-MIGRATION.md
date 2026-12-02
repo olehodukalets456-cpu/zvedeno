@@ -7,6 +7,14 @@
 - Google Ads API access was moved to Google Cloud project-based approvals on 2026-09-09. New setup needs API enabled, Explorer or higher access for production account reporting, and an OAuth principal with Google Ads account access. Developer tokens are sunset and not required. Official guide: https://developers.google.com/google-ads/api/docs/api-policy/developer-token
 - Existing Google Sheets OAuth in Zvedeno does not authorize Google Ads. A separate `https://www.googleapis.com/auth/adwords` authorization is required; do not silently broaden existing scopes.
 
+## Confirmed Google Ads and domain inputs (2026-12-02)
+- Google Ads production customer ID: `811-629-0737` (API customer ID `8116290737`).
+- Google Cloud project ID: `zvedeno`. User screenshot confirms `googleads.googleapis.com` is **Enabled**, but does **not** prove Explorer (production) access is approved; check **Access levels → Manage**.
+- Both `traffb.online` and `www.traffb.online` have been attached to the Zvedeno Vercel **preview branch** `feat/looqme-project-workspace`, not production.
+- Old GitHub Pages landing was `olehodukalets456-cpu/babki`. The former `CNAME`, root landing and four creative routes were retired from `main`, leaving README. Original site preserved in `archive/traffb-landing-2026-12-02`.
+- DNS **still** has conflicting GitHub Pages A records `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`. Remove these at registrar; retain only Vercel apex A `76.76.21.21`. Change `www` CNAME from `olehodukalets456-cpu.github.io` to Vercel's recommended `cname.vercel-dns.com`. Check with Vercel afterwards.
+- Google Cloud project and Google Ads customer are known, but no Ads OAuth authorization or live Google Ads ingestion is implemented yet. Do not treat enabled API as Explorer approval or account authorization.
+
 ## Target
 One Zvedeno workspace with four switchable reporting projects:
 - LOOQME Hub
