@@ -34,12 +34,12 @@ function patchProjectAnalyticsV2() {
   );
 
   source = source.replace(
-    `    const resetTab = tabs.find((tab) => tab.key === "all") ?? activeTab;`,
-    `    const resetTab = tabs.find((tab) => tab.key === "all") ?? activeTab;\n    const analyticsBasePath = publicMode ? (publicBasePath ?? "/") : \`/projects/\${project.id}/analytics\`;`
+    `    const resetTab = tabs.find((tab) => tab.key === (isLooqme ? "overview" : "all")) ?? activeTab;`,
+    `    const resetTab = tabs.find((tab) => tab.key === (isLooqme ? "overview" : "all")) ?? activeTab;\n    const analyticsBasePath = publicMode ? (publicBasePath ?? "/") : \`/projects/\${project.id}/analytics\`;`
   );
 
   const oldHeader = `<header className="trackerHeader">\n        <div className="trackerTitle"><span>ID: {project.id.slice(0, 8).toUpperCase()}</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · AI REPORT</strong></div>\n        <div className="trackerHeaderActions"><Link className="trackerButton trackerButtonGhost" href={\`/projects/\${project.id}\`}>До проєкту</Link><form action={\`/api/projects/\${project.id}/sync\`} method="post"><button className="trackerButton trackerButtonGreen" type="submit">Оновити</button></form></div>\n      </header>`;
-  const newHeader = `<header className="trackerHeader">\n        <div className="trackerTitle">{publicMode ? <><span>PUBLIC REPORT</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · REPORT</strong></> : <><span>ID: {project.id.slice(0, 8).toUpperCase()}</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · AI REPORT</strong></>}</div>\n        <div className="trackerHeaderActions">{publicMode ? <span className="trackerButton trackerButtonGhost" style={{ cursor: "default" }}>Тільки перегляд</span> : <><ShareReportButton projectId={project.id} /><Link className="trackerButton trackerButtonGhost" href={\`/projects/\${project.id}\`}>До проєкту</Link><form action={\`/api/projects/\${project.id}/sync\`} method="post"><button className="trackerButton trackerButtonGreen" type="submit">Оновити</button></form></>}</div>\n      </header>`;
+  const newHeader = `<header className="trackerHeader">\n        <div className="trackerTitle">{publicMode ? <><span>PUBLIC REPORT</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · REPORT</strong></> : <><span>ID: {project.id.slice(0, 8).toUpperCase()}</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · AI REPORT</strong></>}</div>\n        <div className="trackerHeaderActions">{publicMode ? <span className="trackerButton trackerButtonGhost" style={{ cursor: "default" }}>Тільки перегляд</span> : <>{!project.slug.startsWith("looqme-") && <ShareReportButton projectId={project.id} />}<Link className="trackerButton trackerButtonGhost" href={\`/projects/\${project.id}\`}>До проєкту</Link><form action={\`/api/projects/\${project.id}/sync\`} method="post"><button className="trackerButton trackerButtonGreen" type="submit">Оновити</button></form></>}</div>\n      </header>`;
   if (!source.includes(oldHeader)) throw new Error("Public report patch: Analytics V2 header marker not found");
   source = source.replace(oldHeader, newHeader);
 
