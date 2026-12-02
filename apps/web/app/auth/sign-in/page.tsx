@@ -60,10 +60,10 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
         <section className="authLayout">
           <div className="authIntro">
             <div className="eyebrow">SECURE WORKSPACE</div>
-            <h1>Спочатку кабінет. Потім Meta. Потім проєкти й звіти.</h1>
+            <h1>Вхід у Zvedeno.</h1>
             <p>
-              Після входу ти потрапляєш у власний список проєктів. Звідти можна підключити Meta,
-              створити проєкт, вибрати рекламні кабінети, зібрати звіт і перемикатися між збереженими проєктами.
+              Аналітика LOOQME: кампанії, креативи, Meta та Google Ads в одному кабінеті.
+              Для першого входу достатньо підтвердити email кодом із листа.
             </p>
             {ownerNeedsActivation && (
               <div className="successNotice authInviteNotice">
