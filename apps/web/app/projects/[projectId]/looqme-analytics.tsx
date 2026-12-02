@@ -6,11 +6,11 @@ import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
 
 export const dynamic = "force-dynamic";
 
-type Dim = "source"|"campaign"|"adGroup"|"creative"|"keyword"|"searchTerm"|"date"|"month"|"account";
+type Dim = "source"|"campaign"|"adGroup"|"creative"|"keyword"|"searchTerm"|"date"|"month"|"account"|"format"|"episode";
 type Sort = "spend"|"impressions"|"clicks"|"results"|"ctr"|"cpc"|"cpa";
 type Channel = "meta"|"google";
 type Row = {
-  date:string; month:string; source:Channel; account:string;
+  date:string; month:string; source:Channel; account:string; format:string; episode:string;
   campaign:string; adGroup:string; creative:string; keyword:string; searchTerm:string;
   image:string|null; spend:number; impressions:number; clicks:number;
   results:number|null; resultKind:string;
@@ -24,7 +24,7 @@ type Props = {projectId:string;query:Record<string,string|string[]|undefined>};
 const SLUGS = new Set(["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"]);
 const DIMS:Record<Dim,string> = {
   source:"Джерело",campaign:"Кампанія",adGroup:"Ad Set / Ad Group",creative:"Креатив",
-  keyword:"Ключове слово",searchTerm:"Пошуковий запит",date:"Дата",month:"Місяць",account:"Кабінет"
+  keyword:"Ключове слово",searchTerm:"Пошуковий запит",date:"Дата",month:"Місяць",account:"Кабінет",format:"Формат відео",episode:"Випуск"
 };
 const REPORTS=[
   {id:"overview",label:"Зведення",groups:["campaign","creative"] as Dim[]},
@@ -35,7 +35,7 @@ const REPORTS=[
   {id:"creative",label:"Креативи",groups:["creative","campaign"] as Dim[]},
   {id:"keywords",label:"Ключі Google",groups:["keyword","campaign"] as Dim[]},
   {id:"search_terms",label:"Пошукові запити",groups:["searchTerm","campaign"] as Dim[]},
-  {id:"video",label:"Відео",groups:["creative","campaign"] as Dim[]}
+  {id:"video",label:"Відео",groups:["format","episode","creative"] as Dim[]}
 ] as const;
 
 function single(value:string|string[]|undefined){return Array.isArray(value)?value[0]||"":value||"";}
@@ -43,6 +43,14 @@ function numeric(value:unknown){const n=Number(value??0);return Number.isFinite(
 function dateOffset(days:number){const date=new Date();date.setUTCDate(date.getUTCDate()+days);return date.toISOString().slice(0,10);}
 function fmt(n:number,d=0){return n.toLocaleString("uk-UA",{minimumFractionDigits:0,maximumFractionDigits:d});}
 function money(n:number,currency:string){return fmt(n,2)+" "+currency;}
+function videoDimensions(source:Channel,campaign:string,creative:string){
+  const name=(campaign+" "+creative).toLocaleLowerCase("uk-UA");
+  const format=source==="meta"
+    ? /reels|рілс|рілси/.test(name) ? "Instagram Reels" : "Meta відео / інше"
+    : /shorts|шортс/.test(name) ? "YouTube Shorts" : "YouTube відео / інше";
+  const episode=name.match(/(?:випуск|episode|епізод|\\bep\\b)[\\s#№-]*(\\d+)/i);
+  return {format,episode:episode?.[1] ? "Випуск #"+episode[1] : "—"};
+}
 function chooseValue(row:Row,dim:Dim) {
   if(dim==="source")return row.source==="meta"?"Meta Ads":"Google Ads";
   return row[dim] || "—";
@@ -180,6 +188,7 @@ export async function LooqmeAnalytics({projectId,query}:Props){
         const m=item.metrics||{};
         rows.push({
           date:item.date,month:item.date.slice(0,7),source:"meta",account:item.account,
+          ...videoDimensions("meta",item.campaign||"",item.creative||""),
           campaign:item.campaign||"Без назви",adGroup:item.ad_group||"—",
           creative:item.creative||"Без назви",keyword:"",searchTerm:"",
           image:item.archived_image||item.image||null,
@@ -213,6 +222,7 @@ export async function LooqmeAnalytics({projectId,query}:Props){
         if(item.currency!==project.currency)continue;
         rows.push({
           date:item.date,month:item.date.slice(0,7),source:"google",account:"811-629-0737",
+          ...videoDimensions("google",item.campaign_name,item.creative_name||item.ad_name||""),
           campaign:item.campaign_name,adGroup:item.ad_group_name||"—",
           creative:item.creative_name||item.ad_name||item.campaign_name,
           keyword:item.keyword_text||"",searchTerm:item.search_term||"",
