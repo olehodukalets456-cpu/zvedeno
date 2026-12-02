@@ -19,7 +19,7 @@ import {
 } from "./analytics/analytics-controls";
 import type { ProjectAIReport } from "../../lib/project-ai";
 import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { LooqmeAnalytics } from "./looqme-analytics";
 
 type ProjectAnalyticsV2Props = {
@@ -410,7 +410,13 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
     // Four real LOOQME directions have a dedicated, source-aware, no-funnel
     // report. Keep legacy DMND/other Zvedeno reports untouched.
     if (new Set(["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"]).has(project.slug)) {
-      return <LooqmeAnalytics projectId={projectId} query={query} />;
+      const params=new URLSearchParams();
+      for(const [key,value] of Object.entries(query)){
+        const v=Array.isArray(value)?value[0]:value;
+        if(v!==undefined)params.set(key,v);
+      }
+      params.set("projects",project.slug);
+      redirect("/dashboard?"+params.toString());
     }
     const isLooqme = project.slug.startsWith("looqme-");
     const groupingOptions = isLooqme ? GROUP_OPTIONS.filter((option) => option.value !== "funnel" && option.value !== "offer") : GROUP_OPTIONS;
