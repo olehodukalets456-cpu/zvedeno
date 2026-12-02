@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { asc, desc, eq } from "drizzle-orm";
+import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
+import { and, asc, desc, eq } from "drizzle-orm";
 import {
   adAccounts,
   createDatabase,
@@ -29,6 +30,8 @@ function currentWeek(): { start: string; end: string } {
 }
 
 export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
+  const actor = await currentWorkspaceUser();
+  if (!actor) return <main className="setupMain"><section className="emptyState"><h1>Доступ заборонено</h1></section></main>;
   const { projectId } = await params;
   const query = await searchParams;
   const { db, pool } = createDatabase();
@@ -37,7 +40,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     const [project] = await db
       .select({ id: projects.id, name: projects.name, currency: projects.currency, timezone: projects.timezone })
       .from(projects)
-      .where(eq(projects.id, projectId))
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, actor.workspaceId)))
       .limit(1);
 
     if (!project) {
