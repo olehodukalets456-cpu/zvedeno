@@ -1,28 +1,37 @@
-name: Hourly production sync
+name: Manual Zvedeno sync (fallback)
 
+# Production schedule runs in Vercel Cron (vercel.json).
+# Do not schedule a second GitHub job against an old/hardcoded domain.
 on:
-  schedule:
-    - cron: "7 * * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Trigger Zvedeno hourly sync
+      - name: Trigger production sync on the configured domain
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          ZVEDENO_BASE_URL: ${{ vars.ZVEDENO_BASE_URL }}
+        shell: bash
         run: |
-          if [ -z "$CRON_SECRET" ]; then
-            echo "CRON_SECRET repository secret is missing"
+          set -euo pipefail
+          if [ -z "$CRON_SECRET" ] || [ -z "$ZVEDENO_BASE_URL" ]; then
+            echo "Configure CRON_SECRET and ZVEDENO_BASE_URL in this repository before manual sync."
             exit 1
           fi
-
+          if [[ ! "$ZVEDENO_BASE_URL" =~ ^https://[a-zA-Z0-9.-]+$ ]]; then
+            echo "ZVEDENO_BASE_URL must be an HTTPS origin without path or trailing slash"
+            exit 1
+          fi
           curl \
             --fail-with-body \
             --retry 3 \
             --retry-delay 10 \
             --max-time 300 \
             -H "Authorization: Bearer $CRON_SECRET" \
-            https://etarget.site/api/cron/hourly-sync
+            "$ZVEDENO_BASE_URL/api/cron/hourly-sync"
