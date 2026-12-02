@@ -1,7 +1,6 @@
 import fs from "node:fs";
 
-const PROD_ORIGIN = "https://traftarget.shop";
-
+// Single source of truth for the public site URL: APP_URL in Vercel environments.
 function patchFile(path, transform) {
   let source = fs.readFileSync(path, "utf8");
   const next = transform(source);
@@ -10,7 +9,7 @@ function patchFile(path, transform) {
   console.log(`Migrated production origin in ${path}`);
 }
 
-const runtimeOriginHelper = `function runtimeOrigin(request: NextRequest | undefined) {\n  if (process.env.VERCEL_ENV === "production") return "${PROD_ORIGIN}";\n  return request?.nextUrl?.origin ?? process.env.APP_URL ?? "http://localhost:3000";\n}\n\n`;
+const runtimeOriginHelper = `function runtimeOrigin(request: NextRequest | undefined) {\\n  const origin = process.env.APP_URL ?? request?.nextUrl?.origin ?? "http://localhost:3000";\\n  return origin.endsWith("/") ? origin.slice(0, -1) : origin;\\n}\\n\\n`;
 
 patchFile("apps/web/app/setup/page.tsx", (source) =>
   source.replace('  "META_REDIRECT_URI",\n', "")
@@ -57,4 +56,4 @@ patchFile("apps/web/app/api/integrations/google/callback/route.ts", (source) => 
   return source;
 });
 
-console.log(`Production origin is now ${PROD_ORIGIN}`);
+console.log("OAuth and redirects now derive their origin from APP_URL");
