@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { asc, count, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq } from "drizzle-orm";
+import { LOOQME_META_ACCOUNT_ID } from "@zvedeno/classification";
 import { redirect } from "next/navigation";
 import {
   adAccounts,
@@ -42,6 +43,15 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
       .from(projects)
       .where(eq(projects.workspaceId, currentUser.workspaceId))
       .orderBy(asc(projects.archived), desc(projects.updatedAt), asc(projects.name));
+
+    const [looqmeAccount] = await db
+      .select({ id: adAccounts.id })
+      .from(adAccounts)
+      .where(and(
+        eq(adAccounts.workspaceId, currentUser.workspaceId),
+        eq(adAccounts.externalAccountId, LOOQME_META_ACCOUNT_ID)
+      ))
+      .limit(1);
 
     const accountCountRows = await db
       .select({ projectId: projectAdAccounts.projectId, total: count() })
@@ -117,9 +127,26 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
 
           {query.welcome === "1" && <div className="successNotice">Кабінет активовано. Тепер можна підключати Meta й створювати проєкти.</div>}
           {query.saved === "1" && <div className="successNotice">Налаштування проєкту збережено.</div>}
+          {query.looqme === "prepared" && <div className="successNotice">Чотири напрями LOOQME додано. Відкрий напрям і запусти імпорт Meta з 01.11.2026.</div>}
+          {error === "looqme_account_missing" && <div className="errorNotice">Спочатку підключи Meta-кабінет LOOQME (112735379517842), після цього створимо чотири напрями.</div>}
           {error === "forbidden" && <div className="errorNotice">Для цієї дії потрібна роль owner або admin.</div>}
           {error === "project_not_found" && <div className="errorNotice">Проєкт не знайдений у твоєму workspace або він архівований.</div>}
-          {error && !["forbidden", "project_not_found"].includes(error) && <div className="errorNotice">Не вдалося завершити дію: {error}</div>}
+          {error && !["forbidden", "project_not_found", "looqme_account_missing"].includes(error) && <div className="errorNotice">Не вдалося завершити дію: {error}</div>}
+
+          {canManage && (
+            <section className="workspaceEmptyProject aiGlass">
+              <div className="eyebrow">LOOQME MIGRATION</div>
+              <h2>GetBuzz · LOOQME Hub · Reports · THINK</h2>
+              <p>Чотири окремі проєкти в одному робочому просторі. Meta-кабінет спільний, але кампанії, креативи й витрати розділені. Google Ads підключимо як окреме джерело, без змішування результатів.</p>
+              {looqmeAccount ? (
+                <form method="post" action="/api/projects/looqme-import">
+                  <button className="primaryButton aiPrimary" type="submit">Створити / перевірити 4 напрями LOOQME</button>
+                </form>
+              ) : (
+                <Link className="secondaryButton aiSecondary" href="/setup">Підключити Meta-кабінет LOOQME</Link>
+              )}
+            </section>
+          )}
 
           <section className="workspaceSummaryGrid">
             <article><strong>{activeProjects.length}</strong><span>активних проєктів</span></article>
