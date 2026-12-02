@@ -551,14 +551,14 @@ export async function syncDirectionReport(
     const aggregateKey = `${direction}:${identity}`;
     const metrics = row.metrics as Record<string, string | number | null>;
     const resultMetric = resolveResultMetric(metrics, input.config.resultMetric);
-    const current = aggregates.get(aggregateKey) ?? {
+    const current: CreativeAggregate = aggregates.get(aggregateKey) ?? {
       direction,
       identity,
       displayName,
       creativeType: row.assetType ?? "unknown",
       assetIds: new Set<string>(),
-      thumbnailUrl: row.thumbnailUrl ?? undefined,
-      archivedMediaUrl: row.archivedMediaUrl ?? undefined,
+      ...(row.thumbnailUrl ? { thumbnailUrl: row.thumbnailUrl } : {}),
+      ...(row.archivedMediaUrl ? { archivedMediaUrl: row.archivedMediaUrl } : {}),
       periodStart: row.date,
       periodEnd: row.date,
       launchDate: row.date,
@@ -568,7 +568,7 @@ export async function syncDirectionReport(
       impressions: 0,
       clicks: 0,
       results: 0
-    } satisfies CreativeAggregate;
+    };
 
     if (row.assetId) current.assetIds.add(row.assetId);
     if (row.date < current.periodStart) current.periodStart = row.date;
