@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
           includeDaily: true,
           includeCreatives: true,
           includeCampaigns: true,
-          includeFunnel: true,
+          includeFunnel: false,
           directionReportV2: false
         };
         if (!recipe) {
