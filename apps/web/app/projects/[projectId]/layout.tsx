@@ -30,8 +30,16 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
     }
 
     const currentProject = projectOptions.find((project) => project.id === projectId);
-    const visibleProjects = currentProject?.slug.startsWith("looqme-")
-      ? projectOptions.filter((project) => project.slug.startsWith("looqme-"))
+    const allowed = new Set(["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"]);
+    const looqmeOnly = (process.env.APP_URL ?? "").includes("traffb.online");
+    if (looqmeOnly && (!currentProject || !allowed.has(currentProject.slug))) {
+      // Old generic LOOQME links contained all campaign directions together.
+      // Route users to the correctly isolated Hub, never display mixed spend.
+      const hub = projectOptions.find((project) => project.slug === "looqme-hub");
+      redirect(hub ? `/projects/${hub.id}/analytics` : "/projects");
+    }
+    const visibleProjects = looqmeOnly || currentProject?.slug.startsWith("looqme-")
+      ? projectOptions.filter((project) => allowed.has(project.slug))
       : projectOptions;
 
     return (
