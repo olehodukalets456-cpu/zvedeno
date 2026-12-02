@@ -107,6 +107,8 @@ export default async function proxy(request: NextRequest) {
     pathname.startsWith("/api/users") ||
     pathname.startsWith("/api/integrations") ||
     pathname.startsWith("/api/dashboard/sync") ||
+    pathname.startsWith("/api/dashboard/shares") ||
+    pathname.startsWith("/dashboard/shares") ||
     (pathname === "/api/projects" && isMutation) ||
     (pathname.startsWith("/api/projects/") && pathname.endsWith("/sync")) ||
     pathname.startsWith("/api/projects/looqme-import") ||

@@ -8,7 +8,7 @@ import {
   resolvePeriod, resultBreakdown, sortedChildren, videoFormat,
   type Dim, type Fact, type MetricKey, type Node, type PromotedObject
 } from "@zvedeno/reporting/looqme-report";
-import { canManageWorkspace, currentWorkspaceAccess } from "../../../lib/auth/workspace-user";
+import { canManageWorkspace, currentWorkspaceAccess, type CurrentWorkspaceUser } from "../../../lib/auth/workspace-user";
 import { loadUahRates } from "../../../lib/fx";
 import { SignOutButton } from "../../components/sign-out-button";
 import { DirectionSwitcher } from "../../dashboard/direction-switcher";
@@ -18,7 +18,9 @@ import "../../dashboard/report.css";
 export const dynamic = "force-dynamic";
 
 type Query = Record<string, string | string[] | undefined>;
-type Props = { projectId?: string; unified?: boolean; query: Query };
+/** View-only link mode: no login, fixed workspace and directions, no admin actions. */
+export type ShareContext = { token: string; workspaceId: string; label: string; projectSlugs: string[] };
+type Props = { projectId?: string; unified?: boolean; query: Query; share?: ShareContext };
 
 const ORDER = ["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"] as const;
 const SLUGS = new Set<string>(ORDER);
@@ -97,13 +99,21 @@ function Rows({ node, metrics, sort, order, explicitSort }:
   return out;
 }
 
-export async function LooqmeAnalytics({ projectId, unified = false, query }: Props) {
-  const access = await currentWorkspaceAccess();
-  if (access.status === "auth_unavailable") {
-    return <main className="kt"><div className="ktNotice">Сервіс авторизації тимчасово не відповідає. Онови сторінку за кілька секунд — вихід з акаунту не потрібен.</div></main>;
+export async function LooqmeAnalytics({ projectId, unified = false, query, share }: Props) {
+  let user: CurrentWorkspaceUser | null = null;
+  let workspaceId: string;
+  if (share) {
+    workspaceId = share.workspaceId;
+    unified = true;
+  } else {
+    const access = await currentWorkspaceAccess();
+    if (access.status === "auth_unavailable") {
+      return <main className="kt"><div className="ktNotice">Сервіс авторизації тимчасово не відповідає. Онови сторінку за кілька секунд — вихід з акаунту не потрібен.</div></main>;
+    }
+    if (access.status !== "allowed") redirect("/auth/sign-in?callbackUrl=%2Fdashboard");
+    user = access.user;
+    workspaceId = user.workspaceId;
   }
-  if (access.status !== "allowed") redirect("/auth/sign-in?callbackUrl=%2Fdashboard");
-  const user = access.user;
 
   const { pool } = createDatabase();
   try {
@@ -111,14 +121,15 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
       unified
         ? "SELECT id,name,slug FROM projects WHERE workspace_id=$1 AND slug=ANY($2::text[]) AND archived=false"
         : "SELECT id,name,slug FROM projects WHERE id=$1 AND workspace_id=$2 AND archived=false",
-      unified ? [user.workspaceId, ORDER] : [projectId, user.workspaceId]
+      unified ? [workspaceId, ORDER] : [projectId, workspaceId]
     );
-    const available = projectResult.rows.filter((p) => SLUGS.has(p.slug))
+    const available = projectResult.rows.filter((p) => SLUGS.has(p.slug) && (!share || share.projectSlugs.includes(p.slug)))
       .sort((a, b) => ORDER.indexOf(a.slug as typeof ORDER[number]) - ORDER.indexOf(b.slug as typeof ORDER[number]));
     if (!available.length) notFound();
     const requested = single(query.projects).split(",").filter(Boolean);
-    const selected = unified ? (requested.length ? available.filter((p) => requested.includes(p.slug)) : available.slice(0, 1)) : available;
-    if (!selected.length) notFound();
+    const requestedAvailable = available.filter((p) => requested.includes(p.slug));
+    // Unknown or not-shared directions in the URL fall back to the first allowed one.
+    const selected = unified ? (requestedAvailable.length ? requestedAvailable : available.slice(0, 1)) : available;
     const selectedIds = selected.map((p) => p.id);
     const selectedSlugs = selected.map((p) => p.slug);
     const combined = selected.length > 1;
@@ -168,7 +179,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
           JOIN ad_accounts aa ON aa.id = d.ad_account_id
           JOIN projects p ON p.id = d.project_id AND p.workspace_id = $4::uuid
           WHERE d.project_id = ANY($1::uuid[]) AND d.insight_date BETWEEN $2::date AND $3::date`,
-        [selectedIds, period.from, period.to, user.workspaceId]);
+        [selectedIds, period.from, period.to, workspaceId]);
       for (const item of meta.rows) {
         const m = item.metrics || {};
         const rule = metaResultRule(item.optimization_goal, item.promoted_object, item.project_slug);
@@ -180,7 +191,8 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
           campaign, adGroup: item.ad_group || "—", creative, keyword: "", searchTerm: "",
           format: videoFormat("meta", campaign, creative),
           // Own permanent copy first; Meta CDN links expire within days.
-          image: item.stored_at && item.asset_id ? "/api/creative-image/" + item.asset_id + "?v=" + item.stored_at
+          image: item.stored_at && item.asset_id
+            ? (share ? "/s/" + share.token + "/img/" : "/api/creative-image/") + item.asset_id + "?v=" + item.stored_at
             : item.archived_image || item.image || null,
           spend: optionalNumber(m.spend) ?? 0, currency: item.account_currency || "USD",
           impressions: optionalNumber(m.impressions) ?? 0,
@@ -197,7 +209,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
       : dims.some((d) => d === "creative" || d === "adGroup" || d === "format") || report.video ? "ad_day" : "campaign_day";
     const googleStatus = await pool.query<{ status: string; last_sync_at: Date | null; last_error: string | null }>(
       "SELECT status,last_sync_at,last_error FROM google_ads_auth WHERE workspace_id=$1 ORDER BY updated_at DESC NULLS LAST LIMIT 1",
-      [user.workspaceId]).catch(() => ({ rows: [] as Array<{ status: string; last_sync_at: Date | null; last_error: string | null }> }));
+      [workspaceId]).catch(() => ({ rows: [] as Array<{ status: string; last_sync_at: Date | null; last_error: string | null }> }));
     if (source !== "meta") {
       const google = await pool.query<{
         date: string; customer_id: string; campaign_name: string; ad_group_name: string | null; project_name: string;
@@ -209,7 +221,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
             spend::float8 AS spend, impressions::float8 AS impressions, clicks::float8 AS clicks, conversions::float8 AS conversions
           FROM google_ads_daily_facts g JOIN projects p ON p.id = g.project_id AND p.workspace_id = $5::uuid
           WHERE g.project_id = ANY($1::uuid[]) AND g.grain = $2 AND g.report_date BETWEEN $3::date AND $4::date`,
-        [selectedIds, grain, period.from, period.to, user.workspaceId]);
+        [selectedIds, grain, period.from, period.to, workspaceId]);
       for (const item of google.rows) {
         const creative = item.creative_name || item.ad_name || item.campaign_name;
         const formatted = item.customer_id.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
@@ -250,8 +262,8 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
     const googleUnassigned = status?.last_error?.match(/Нерозподілені кампанії: (.*)$/)?.[1];
     const googleError = status?.last_error && !googleUnassigned ? status.last_error : status?.last_error?.split("Нерозподілені кампанії:")[0]?.replace(/;\s*$/, "").trim();
 
-    const canManage = canManageWorkspace(user);
-    const base = unified ? "/dashboard" : "/projects/" + selected[0]!.id + "/analytics";
+    const canManage = !!user && canManageWorkspace(user);
+    const base = share ? "/s/" + share.token : unified ? "/dashboard" : "/projects/" + selected[0]!.id + "/analytics";
     const formKey = JSON.stringify(query);
     const notice = single(query.metaSynced)
       ? "Meta: " + (single(query.metaSynced) === "ok" ? "оновлено, рядків " + (single(query.metaRows) || "0") : single(query.metaSynced) === "partial" ? "оновлено частково" : "помилка оновлення")
@@ -259,15 +271,26 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
       : single(query.error) ? "Помилка: " + single(query.error) : "";
 
     return <main className="kt">
-      {unified && <>
+      {share && <>
+        <header className="ktTop">
+          <span className="ktBrand">Zvedeno</span>
+          <span className="ktTopTitle">{share.label}</span>
+          <span className="ktViewOnly">Лише перегляд</span>
+        </header>
+        {available.length > 1 && <Suspense fallback={<div className="ktBar">Напрями</div>}>
+          <DirectionSwitcher basePath={base} options={available.map((p) => ({ slug: p.slug, name: p.name }))} selected={selectedSlugs} />
+        </Suspense>}
+      </>}
+      {unified && !share && <>
         <header className="ktTop">
           <Link className="ktBrand" href="/dashboard">Zvedeno</Link>
           <span className="ktTopTitle">LOOQME · Traffic</span>
           <nav className="ktTopNav">
             <Link href="/setup">Підключення</Link>
             {canManage && <Link href="/users">Користувачі</Link>}
+            {canManage && <Link href="/dashboard/shares">Поділитись</Link>}
           </nav>
-          <span className="ktUser">{user.name || user.email}<small>{user.role}</small></span>
+          <span className="ktUser">{user?.name || user?.email}<small>{user?.role}</small></span>
           <SignOutButton className="ktLinkButton" />
         </header>
         <Suspense fallback={<div className="ktBar">Напрями</div>}>
@@ -289,6 +312,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
           <button className="ktBtn" type="submit" title={"Останнє оновлення: " + kyivTime(status.last_sync_at)}>↻ Google</button>
         </form>}
         {canManage && !status && <Link className="ktBtn" href="/api/integrations/google-ads/connect">Підключити Google</Link>}
+        {canManage && <Link className="ktBtn ktBtnAccent" href={"/dashboard/shares?projects=" + selectedSlugs.join(",")}>Поділитись</Link>}
       </nav>
 
       <AutoSubmitForm key={formKey} className="ktFilters">
@@ -342,14 +366,14 @@ export async function LooqmeAnalytics({ projectId, unified = false, query }: Pro
           <button type="button" data-tree-all="close">Згорнути</button>
         </span>}
       </div>
-      {notice && <div className="ktNotice">{notice}</div>}
+      {notice && !share && <div className="ktNotice">{notice}</div>}
       {fx.missing && <div className="ktNotice ktWarn">Курс НБУ недоступний — частина витрат показана в оригінальній валюті, CPC/CPM/CPA для них не рахуються.</div>}
-      {(metaUnassigned.length > 0 || googleUnassigned) && <div className="ktNotice ktWarn">
+      {!share && (metaUnassigned.length > 0 || googleUnassigned) && <div className="ktNotice ktWarn">
         Кампанії без напряму (не входять у жоден звіт — перейменуй, щоб назва містила GETBUZZ / HUB / REPORT / THINK):
         {metaUnassigned.length > 0 && <> Meta — {metaUnassigned.slice(0, 6).map((c) => c.campaign + " (" + c.spend.toFixed(2) + " $)").join(", ")}{metaUnassigned.length > 6 ? " …" : ""}.</>}
         {googleUnassigned && <> Google — {googleUnassigned}</>}
       </div>}
-      {googleError && <div className="ktNotice ktWarn">Google Ads: {googleError}</div>}
+      {!share && googleError && <div className="ktNotice ktWarn">Google Ads: {googleError}</div>}
 
       <div className="ktTableWrap">
         <table className="ktTable" id="kt-report">

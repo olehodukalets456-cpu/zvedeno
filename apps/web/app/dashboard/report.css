@@ -113,3 +113,22 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktThumb img { cursor: zoom-in; }
 .ktPreview { position: fixed; z-index: 100; pointer-events: none; padding: 4px; background: #0b0d10; border: 1px solid var(--kt-line-2, #363d4a); border-radius: 6px; box-shadow: 0 16px 40px rgba(0,0,0,.6); }
 .ktPreview img { display: block; max-width: 360px; max-height: 480px; border-radius: 4px; }
+.ktViewOnly { margin-left: auto; padding: 3px 8px; border-radius: 4px; background: var(--kt-panel-2); color: var(--kt-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.ktBtnAccent { background: var(--kt-accent); border-color: var(--kt-accent); color: #08130d; }
+.ktBtnAccent:hover { color: #08130d; filter: brightness(1.08); }
+.ktBtnDanger:hover { border-color: #e5675a; color: #e5675a; }
+.ktPanel { margin: 14px 12px 0; padding: 14px 16px; background: var(--kt-panel); border: 1px solid var(--kt-line); border-radius: 6px; }
+.ktPanel h2 { margin: 0 0 6px; font-size: 14px; color: #fff; }
+.ktHint { margin: 0 0 12px; color: var(--kt-muted); font-size: 12px; max-width: 760px; }
+.ktShareForm { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
+.ktShareForm label { display: flex; flex-direction: column; gap: 4px; color: var(--kt-muted); font-size: 11px; }
+.ktShareForm input[name=label], .ktShareForm select { height: 30px; min-width: 260px; background: var(--kt-bg); color: var(--kt-text); border: 1px solid var(--kt-line-2); border-radius: 4px; padding: 0 8px; }
+.ktShareForm select { min-width: 150px; }
+.ktShareForm fieldset { display: flex; gap: 12px; align-items: center; border: 0; padding: 0; margin: 0; }
+.ktShareForm legend { color: var(--kt-muted); font-size: 11px; margin-bottom: 4px; }
+.ktShareForm .ktCheck { flex-direction: row; align-items: center; gap: 6px; color: var(--kt-text); font-size: 13px; }
+.ktShareForm .ktCheck input { accent-color: var(--kt-accent); }
+.ktTableStatic { max-height: none; margin: 0; }
+.ktLinkCell { display: flex; align-items: center; }
+.ktLinkCell input { width: 300px; height: 24px; background: var(--kt-bg); color: var(--kt-muted); border: 1px solid var(--kt-line-2); border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, monospace; }
+.ktLinkCell .ktBtn { height: 24px; margin-left: 6px; }

@@ -4,9 +4,9 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 export type DirectionOption = { slug:string; name:string };
-type Props = { options:DirectionOption[]; selected:string[] };
+type Props = { options:DirectionOption[]; selected:string[]; basePath?:string };
 
-export function DirectionSwitcher({options,selected}:Props){
+export function DirectionSwitcher({options,selected,basePath="/dashboard"}:Props){
   const router=useRouter();
   const searchParams=useSearchParams();
   const [working,startTransition]=useTransition();
@@ -25,7 +25,7 @@ export function DirectionSwitcher({options,selected}:Props){
     // Users can still customize grouping afterwards.
     for(const name of ["group1","group2","group3"])params.delete(name);
     // The same dashboard route remains mounted; Next.js replaces the results.
-    startTransition(()=>router.replace("/dashboard?"+params.toString(),{scroll:false}));
+    startTransition(()=>router.replace(basePath+"?"+params.toString(),{scroll:false}));
   }
   function toggle(slug:string){
     setDraft(current=>current.includes(slug)?current.filter(s=>s!==slug):[...current,slug]);

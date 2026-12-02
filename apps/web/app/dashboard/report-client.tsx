@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import React, { useEffect, useRef, type FormEvent, type ReactNode } from "react";
 
 /** Filters apply immediately (Keitaro-like); search applies on Enter. */
 export function AutoSubmitForm({ children, className }: { children: ReactNode; className?: string }) {
@@ -94,4 +94,19 @@ export function TreeController({ tableId }: { tableId: string }) {
     };
   }, [tableId]);
   return null;
+}
+
+/** Copy a share link to the clipboard. */
+export function CopyLinkButton({ url }: { url: string }) {
+  async function copy(event: React.MouseEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    try {
+      await navigator.clipboard.writeText(url);
+      button.textContent = "Скопійовано ✓";
+    } catch {
+      window.prompt("Скопіюй посилання:", url);
+    }
+    setTimeout(() => { button.textContent = "Копіювати"; }, 1600);
+  }
+  return <button type="button" className="ktBtn ktBtnAccent" onClick={copy}>Копіювати</button>;
 }

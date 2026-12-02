@@ -62,3 +62,19 @@ CREATE TABLE IF NOT EXISTS creative_images (
   bytes bytea NOT NULL,
   fetched_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- View-only dashboard links (also auto-created on first use).
+CREATE TABLE IF NOT EXISTS dashboard_shares (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
+  encrypted_token text NOT NULL,
+  label text NOT NULL,
+  project_slugs text[] NOT NULL,
+  created_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_viewed_at timestamptz,
+  view_count integer NOT NULL DEFAULT 0
+);
