@@ -68,7 +68,7 @@ export function AuthForm({
   }
 
   async function sendVerificationCode() {
-    if (!email || !/^\\S+@\\S+\\.\\S+$/.test(email)) {
+    if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
       setMessage("Введи email вище, щоб отримати код підтвердження.");
       return;
     }
