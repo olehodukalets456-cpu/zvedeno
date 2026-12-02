@@ -6,7 +6,7 @@ import { canManageWorkspace, currentWorkspaceUser } from "../../../../../lib/aut
 
 const cookieName = "zvedeno_google_ads_oauth_state";
 const origin = () => process.env.APP_URL ?? "https://traffb.online";
-const customerId = () => (process.env.GOOGLE_ADS_CUSTOMER_ID || "8116290737").replace(/\\D/g, "");
+const customerId = () => (process.env.GOOGLE_ADS_CUSTOMER_ID || "8116290737").replace(/\D/g, "");
 
 type Token = { access_token: string; refresh_token?: string; scope?: string; error?: string };
 type UserProfile = { email?: string };
