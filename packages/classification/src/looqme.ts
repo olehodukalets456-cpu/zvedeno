@@ -5,7 +5,7 @@
  * to exactly one reporting direction. This must be applied while importing facts,
  * not only as a browser filter, otherwise spend is counted in several projects.
  */
-export const LOOQME_META_ACCOUNT_ID = "112735379517842";
+export const LOOQME_META_ACCOUNT_ID = "act_112735379517842";
 export const LOOQME_HISTORY_START = "2026-11-01";
 
 export const LOOQME_PROJECTS = [
