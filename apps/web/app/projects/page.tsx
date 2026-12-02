@@ -27,6 +27,16 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
   const query = await searchParams;
   const currentUser = await currentWorkspaceUser();
   if (!currentUser) redirect("/auth/sign-in?callbackUrl=/projects");
+  // traffb.online is one LOOQME dashboard. Preserve Google OAuth/sync statuses
+  // when returning from their redirects, but never show the old project grid.
+  if ((process.env.APP_URL ?? "").includes("traffb.online")) {
+    const params=new URLSearchParams();
+    for(const [key,value] of Object.entries(query)){
+      const v=Array.isArray(value)?value[0]:value;
+      if(v!==undefined)params.set(key,v);
+    }
+    redirect("/dashboard"+(params.size?"?"+params.toString():""));
+  }
 
   const { db, pool } = createDatabase();
   try {
