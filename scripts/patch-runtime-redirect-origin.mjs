@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = "apps/web/app";
-const PROD_ORIGIN = "https://www.traftarget.shop";
-const replacement = `(process.env.VERCEL_ENV === "production" ? "${PROD_ORIGIN}" : process.env.APP_URL ?? "http://localhost:3000")`;
+// Do not bake old or future domains into the Next.js build.
+const replacement = '(process.env.APP_URL ?? "http://localhost:3000")';
 const patterns = [
   'process.env.APP_URL ?? "http://localhost:3000"',
   'process.env.APP_URL ?? "https://etarget.site"',
@@ -41,5 +41,5 @@ for (const file of walk(ROOT)) {
 if (replacements === 0) {
   console.log("No stale APP_URL redirect origins found");
 } else {
-  console.log(`Normalized ${replacements} redirect origin reference(s) across ${filesChanged} file(s) to ${PROD_ORIGIN}`);
+  console.log(`Normalized ${replacements} redirect origin reference(s) across ${filesChanged} file(s) to configurable APP_URL`);
 }
