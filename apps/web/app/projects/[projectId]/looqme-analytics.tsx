@@ -1,16 +1,18 @@
 import Link from "next/link";
-import type { CSSProperties, ReactNode } from "react";
+import { Suspense, type CSSProperties, type ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { createDatabase } from "@zvedeno/database";
-import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
+import { canManageWorkspace, currentWorkspaceUser } from "../../../lib/auth/workspace-user";
+import { SignOutButton } from "../../components/sign-out-button";
+import { DirectionSwitcher } from "../../dashboard/direction-switcher";
 
 export const dynamic = "force-dynamic";
 
-type Dim = "source"|"campaign"|"adGroup"|"creative"|"keyword"|"searchTerm"|"date"|"month"|"account"|"format"|"episode";
+type Dim = "project"|"source"|"campaign"|"adGroup"|"creative"|"keyword"|"searchTerm"|"date"|"month"|"account"|"format"|"episode";
 type Sort = "spend"|"impressions"|"clicks"|"results"|"ctr"|"cpc"|"cpa";
 type Channel = "meta"|"google";
 type Row = {
-  date:string; month:string; source:Channel; account:string; format:string; episode:string;
+  date:string; month:string; source:Channel; account:string; currency:string; project:string; format:string; episode:string;
   campaign:string; adGroup:string; creative:string; keyword:string; searchTerm:string;
   image:string|null; spend:number; impressions:number; clicks:number;
   results:number|null; resultKind:string;
@@ -18,12 +20,13 @@ type Row = {
 type Node = {
   key:string;label:string;depth:number;dimension:Dim|null;image:string|null;
   spend:number;impressions:number;clicks:number;results:number;
-  resultKinds:Set<string>;count:number;children:Map<string,Node>;
+  resultKinds:Set<string>;spendByCurrency:Map<string,number>;count:number;children:Map<string,Node>;
 };
-type Props = {projectId:string;query:Record<string,string|string[]|undefined>};
-const SLUGS = new Set(["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"]);
+type Props = {projectId?:string;unified?:boolean;query:Record<string,string|string[]|undefined>};
+const ORDER=["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"] as const;
+const SLUGS = new Set<string>(ORDER);
 const DIMS:Record<Dim,string> = {
-  source:"Джерело",campaign:"Кампанія",adGroup:"Ad Set / Ad Group",creative:"Креатив",
+  project:"Напрям",source:"Джерело",campaign:"Кампанія",adGroup:"Ad Set / Ad Group",creative:"Креатив",
   keyword:"Ключове слово",searchTerm:"Пошуковий запит",date:"Дата",month:"Місяць",account:"Кабінет",format:"Формат відео",episode:"Випуск"
 };
 const REPORTS=[
@@ -56,10 +59,11 @@ function chooseValue(row:Row,dim:Dim) {
   return row[dim] || "—";
 }
 function emptyNode(key:string,label:string,depth:number,dimension:Dim|null,image:string|null=null):Node {
-  return {key,label,depth,dimension,image,spend:0,impressions:0,clicks:0,results:0,resultKinds:new Set(),count:0,children:new Map()};
+  return {key,label,depth,dimension,image,spend:0,impressions:0,clicks:0,results:0,resultKinds:new Set(),spendByCurrency:new Map(),count:0,children:new Map()};
 }
 function increment(node:Node,row:Row) {
   node.spend+=row.spend;
+  node.spendByCurrency.set(row.currency,(node.spendByCurrency.get(row.currency)||0)+row.spend);
   node.impressions+=row.impressions;
   node.clicks+=row.clicks;
   if(row.results!==null) {
@@ -90,13 +94,17 @@ function pivot(rows:Row[],dims:Dim[]):Node {
 }
 function metric(node:Node,metric:Sort,currency:string){
   const comparable=node.resultKinds.size===1;
-  if(metric==="spend")return money(node.spend,currency);
+  if(metric==="spend")return Array.from(node.spendByCurrency.entries())
+    .sort(([a],[b])=>a.localeCompare(b))
+    .map(([code,amount])=>money(amount,code)).join(" · ") || money(0,currency);
   if(metric==="impressions")return fmt(node.impressions);
   if(metric==="clicks")return fmt(node.clicks);
   if(metric==="results")return comparable?fmt(node.results,2):"—";
   if(metric==="ctr")return node.impressions?fmt(node.clicks*100/node.impressions,2)+"%":"—";
-  if(metric==="cpc")return node.clicks?money(node.spend/node.clicks,currency):"—";
-  return comparable&&node.results>0?money(node.spend/node.results,currency):"—";
+  const sameCurrency=node.spendByCurrency.size<=1;
+  const unit=node.spendByCurrency.keys().next().value || currency;
+  if(metric==="cpc")return sameCurrency&&node.clicks?money(node.spend/node.clicks,unit):"—";
+  return comparable&&sameCurrency&&node.results>0?money(node.spend/node.results,unit):"—";
 }
 const METRICS:Sort[]=["spend","impressions","clicks","results","ctr","cpc","cpa"];
 function sortNodes(nodes:Node[],sort:Sort,order:string){
@@ -136,17 +144,30 @@ function tabUrl(projectId:string,report:string,source:string,range:string,from:s
   return "/projects/"+projectId+"/analytics?"+q.toString();
 }
 
-export async function LooqmeAnalytics({projectId,query}:Props){
+export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
   const user=await currentWorkspaceUser();
   if(!user)notFound();
   const {pool}=createDatabase();
   try{
     const projectResult=await pool.query<{id:string;name:string;slug:string;currency:string}>(
-      "SELECT id,name,slug,currency FROM projects WHERE id=$1 AND workspace_id=$2 AND archived=false",
-      [projectId,user.workspaceId]
+      unified
+        ? "SELECT id,name,slug,currency FROM projects WHERE workspace_id=$1 AND slug=ANY($2::text[]) AND archived=false"
+        : "SELECT id,name,slug,currency FROM projects WHERE id=$1 AND workspace_id=$2 AND archived=false",
+      unified ? [user.workspaceId,ORDER] : [projectId,user.workspaceId]
     );
-    const project=projectResult.rows[0];
-    if(!project||!SLUGS.has(project.slug))notFound();
+    const available=projectResult.rows.filter(p=>SLUGS.has(p.slug))
+      .sort((a,b)=>ORDER.indexOf(a.slug as typeof ORDER[number])-ORDER.indexOf(b.slug as typeof ORDER[number]));
+    if(!available.length)notFound();
+    const requested=single(query.projects).split(",").filter(Boolean);
+    const selected=unified
+      ? requested.length ? available.filter(p=>requested.includes(p.slug)) : available.slice(0,1)
+      : available;
+    if(!selected.length)notFound();
+    const project=selected[0]!;
+    const selectedIds=selected.map(p=>p.id);
+    const selectedSlugs=selected.map(p=>p.slug);
+    const combined=selected.length>1;
+    const currency=(new Set(selected.map(p=>p.currency)).size===1?project.currency:"USD")||"USD";
     const report=REPORTS.find(r=>r.id===single(query.report))??REPORTS[0]!;
     const googleOnly=report.id==="keywords"||report.id==="search_terms";
     const requestedSource=single(query.source);
@@ -160,20 +181,24 @@ export async function LooqmeAnalytics({projectId,query}:Props){
     const dimValues=[single(query.group1),single(query.group2),single(query.group3)];
     const customDims=dimValues.filter((x):x is Dim=>x in DIMS)
       .filter((x,i,arr)=>arr.indexOf(x)===i);
-    const dims=customDims.length?customDims:report.groups;
+    const dims=customDims.length?customDims:
+      combined ? ["project",...report.groups].slice(0,3) as Dim[] : [...report.groups];
     const accountFilter=single(query.account);
     const search=single(query.search).trim().toLocaleLowerCase("uk-UA");
     const order=single(query.order)==="asc"?"asc":"desc";
     const requestedSort=single(query.sort);
     const sort:Sort=METRICS.includes(requestedSort as Sort)?requestedSort as Sort:"spend";
     const rows:Row[]=[];
-    const metaResultMetric=project.slug==="looqme-getbuzz"?"action.complete_registration"
-      :project.slug==="looqme-think"?"action.link_click":"action.lead";
+    const metaMetricBySlug=(slug:string)=>slug==="looqme-getbuzz"?"action.complete_registration"
+      :slug==="looqme-think"?"action.link_click":"action.lead";
     if(!googleOnly&&effectiveSource!=="google"){
       const meta=await pool.query<{
         date:string;campaign:string|null;ad_group:string|null;creative:string|null;
-        image:string|null;archived_image:string|null;account:string;metrics:Record<string,unknown>;
-      }>(`SELECT d.insight_date::text AS date,c.name AS campaign,s.name AS ad_group,
+        image:string|null;archived_image:string|null;account:string;
+        project_name:string;project_slug:string;currency:string;metrics:Record<string,unknown>;
+      }>( `SELECT d.insight_date::text AS date,c.name AS campaign,s.name AS ad_group,
+          p.name AS project_name,p.slug AS project_slug,
+          p.currency AS currency,
           coalesce(m.canonical_name,a.name) AS creative,m.thumbnail_url AS image,
           m.archived_media_url AS archived_image,aa.external_account_id AS account,d.metrics
           FROM daily_insights d
@@ -182,12 +207,15 @@ export async function LooqmeAnalytics({projectId,query}:Props){
           LEFT JOIN ads a ON a.id=d.ad_id
           LEFT JOIN media_assets m ON m.id=d.media_asset_id
           JOIN ad_accounts aa ON aa.id=d.ad_account_id
-          WHERE d.project_id=$1 AND d.insight_date BETWEEN $2::date AND $3::date`,
-        [project.id,fromDate,toDate]);
+          JOIN projects p ON p.id=d.project_id AND p.workspace_id=$4::uuid
+          WHERE d.project_id=ANY($1::uuid[]) AND d.insight_date BETWEEN $2::date AND $3::date`,
+        [selectedIds,fromDate,toDate,user.workspaceId]);
       for(const item of meta.rows){
         const m=item.metrics||{};
+        const metaResultMetric=metaMetricBySlug(item.project_slug);
         rows.push({
           date:item.date,month:item.date.slice(0,7),source:"meta",account:item.account,
+          project:item.project_name,currency:item.currency,
           ...videoDimensions("meta",item.campaign||"",item.creative||""),
           campaign:item.campaign||"Без назви",adGroup:item.ad_group||"—",
           creative:item.creative||"Без назви",keyword:"",searchTerm:"",
@@ -206,22 +234,22 @@ export async function LooqmeAnalytics({projectId,query}:Props){
     );
     if(effectiveSource!=="meta"){
       const google=await pool.query<{
-        date:string;campaign_name:string;ad_group_name:string|null;
+        date:string;campaign_name:string;ad_group_name:string|null;project_name:string;
         ad_name:string|null;creative_name:string|null;keyword_text:string|null;
         search_term:string|null;media_url:string|null;currency:string;format:string|null;
         spend:number;impressions:number;clicks:number;conversions:number|null;
-      }>(`SELECT report_date::text AS date,campaign_name,ad_group_name,ad_name,creative_name,
-          keyword_text,search_term,media_url,currency,format,
+      }>(`SELECT g.report_date::text AS date,g.campaign_name,g.ad_group_name,g.ad_name,g.creative_name,
+          p.name AS project_name,g.keyword_text,g.search_term,g.media_url,g.currency,g.format,
           spend::float8 AS spend,impressions::float8 AS impressions,
           clicks::float8 AS clicks,conversions::float8 AS conversions
-          FROM google_ads_daily_facts
-          WHERE project_id=$1 AND grain=$2 AND report_date BETWEEN $3::date AND $4::date`,
-        [project.id,grain,fromDate,toDate]);
+          FROM google_ads_daily_facts g JOIN projects p ON p.id=g.project_id AND p.workspace_id=$5::uuid
+          WHERE g.project_id=ANY($1::uuid[]) AND g.grain=$2 AND g.report_date BETWEEN $3::date AND $4::date`,
+        [selectedIds,grain,fromDate,toDate,user.workspaceId]);
       for(const item of google.rows){
-        // Different account currencies must never be added without FX conversion.
-        if(item.currency!==project.currency)continue;
+        // Preserve source currency. Cross-currency totals and unit costs must not be faked.
         rows.push({
           date:item.date,month:item.date.slice(0,7),source:"google",account:"811-629-0737",
+          project:item.project_name,currency:item.currency,
           ...videoDimensions("google",item.campaign_name,item.creative_name||item.ad_name||""),
           campaign:item.campaign_name,adGroup:item.ad_group_name||"—",
           creative:item.creative_name||item.ad_name||item.campaign_name,
@@ -238,6 +266,8 @@ export async function LooqmeAnalytics({projectId,query}:Props){
     // Meta data is ad/day; Google uses exactly ONE resource grain per selected view.
     // Never add Google campaign, ad, keyword, and search-term reports together.
     const tree=pivot(filtered,dims);
+    const currencyMix=new Set(filtered.map(row=>row.currency)).size>1;
+    const metricMix=tree.resultKinds.size>1;
     const columnStyle:CSSProperties={
       gridTemplateColumns:[
         ...Array.from({length:Math.max(dims.length,1)},(_,i):string=>i===0?"minmax(235px,1.6fr)":"minmax(190px,1.15fr)"),
