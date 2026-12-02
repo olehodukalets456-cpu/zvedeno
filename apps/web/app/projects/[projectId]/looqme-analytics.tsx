@@ -138,10 +138,20 @@ function renderNode(node:Node,dims:Dim[],columns:CSSProperties,sort:Sort,order:s
     <div className="trackerTreeChildren">{children.map(child=>renderNode(child,dims,columns,sort,order,currency))}</div>
   </details>;
 }
-function tabUrl(projectId:string,report:string,source:string,range:string,from:string,to:string){
-  const q=new URLSearchParams({report,source,range});
+function tabUrl(projectId:string,report:string,source:string,range:string,from:string,to:string,
+  unified:boolean, selected:string[], query:Record<string,string|string[]|undefined>){
+  const q=new URLSearchParams();
+  for(const [key,value] of Object.entries(query)){
+    const v=Array.isArray(value)?value[0]:value;
+    if(v!==undefined)q.set(key,v);
+  }
+  q.set("report",report);q.set("source",report==="keywords"||report==="search_terms"?"google":source);
+  q.set("range",range);
+  q.set("projects",selected.join(","));
+  // Revert to the new tab's natural grouping; keep the other report controls.
+  for(const k of ["group1","group2","group3"])q.delete(k);
   if(range==="custom"){q.set("from",from);q.set("to",to);}
-  return "/projects/"+projectId+"/analytics?"+q.toString();
+  return (unified?"/dashboard":"/projects/"+projectId+"/analytics")+"?"+q.toString();
 }
 
 export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
@@ -268,6 +278,7 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
     const tree=pivot(filtered,dims);
     const currencyMix=new Set(filtered.map(row=>row.currency)).size>1;
     const metricMix=tree.resultKinds.size>1;
+    const effectiveSort=currencyMix&&sort==="spend"?"impressions":sort;
     const columnStyle:CSSProperties={
       gridTemplateColumns:[
         ...Array.from({length:Math.max(dims.length,1)},(_,i):string=>i===0?"minmax(235px,1.6fr)":"minmax(190px,1.15fr)"),
@@ -277,30 +288,54 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
     };
     const status=googleStatus.rows[0];
     const googleLabel=status?.last_sync_at?"Дані синхронізовано":status?"OAuth є, імпорт ще не підтверджено":"Не підключено";
+    const canManage=canManageWorkspace(user);
+    const selectedNames=selected.map(p=>p.name);
     return <main className="trackerPage looqmeLiveTracker">
+      {unified&&<>
+        <header className="workspaceProjectBar looqmeUnifiedTopbar">
+          <Link className="workspaceProjectBrand" href="/dashboard"><span className="aiBrandMark"/>Zvedeno</Link>
+          <span className="looqmeUnifiedHeading">LOOQME · Traffic Intelligence</span>
+          <nav className="workspaceProjectLinks" aria-label="Навігація">
+            <Link href="/dashboard">Дашборд</Link>
+            <Link href="/setup">Підключення</Link>
+            {canManage&&<Link href="/users">Користувачі</Link>}
+          </nav>
+          <div className="workspaceProjectUser">
+            <span><strong>{user.name||user.email}</strong><small>{user.role}</small></span><SignOutButton/>
+          </div>
+        </header>
+        <Suspense fallback={<div className="trackerStatusBar">Напрями LOOQME</div>}>
+          <DirectionSwitcher options={available.map(p=>({slug:p.slug,name:p.name}))} selected={selectedSlugs}/>
+        </Suspense>
+      </>}
       <header className="trackerHeader">
-        <div className="trackerTitle"><span>LOOQME / {project.slug.toUpperCase()}</span>
-          <strong>{project.name.toUpperCase()} · REPORT</strong></div>
+        <div className="trackerTitle"><span>LOOQME · {combined?selected.length+" НАПРЯМИ":project.slug.toUpperCase()}</span>
+          <strong>{combined?"ЗВЕДЕНИЙ ЗВІТ · "+selectedNames.join(" + "):project.name.toUpperCase()+" · REPORT"}</strong></div>
         <div className="trackerHeaderActions">
-          <Link className="trackerButton trackerButtonGhost" href="/projects">Чотири напрями</Link>
-          <form action={"/api/projects/"+project.id+"/sync"} method="post">
+          {canManage&&<form action={combined?"/api/dashboard/sync-meta":"/api/projects/"+project.id+"/sync"} method="post">
+            {combined&&<input type="hidden" name="projects" value={selectedSlugs.join(",")}/>}
             <button type="submit" className="trackerButton trackerButtonGreen">Оновити Meta</button>
-          </form>
+          </form>}
+          {canManage&&status&&<form action="/api/integrations/google-ads/sync" method="post">
+            <button type="submit" className="trackerButton trackerButtonGhost">Оновити Google</button>
+          </form>}
+          {canManage&&!status&&<Link className="trackerButton trackerButtonGhost" href="/api/integrations/google-ads/connect">Підключити Google</Link>}
         </div>
       </header>
       <nav className="savedReports" aria-label="Звіти">
         <span className="savedReportsLabel">ЗВІТИ</span>
         {REPORTS.map(tab=><Link key={tab.id}
           className={"savedReportLink "+(tab.id===report.id?"isActive":"")}
-          href={tabUrl(project.id,tab.id,googleOnly?"google":source,preset,fromDate,toDate)}>{tab.label}</Link>)}
+          href={tabUrl(project.id,tab.id,googleOnly?"google":source,preset,fromDate,toDate,unified,selectedSlugs,query)}>{tab.label}</Link>)}
       </nav>
       <div className="trackerStatusBar">
         <span>Meta Ads: <strong>112735379517842</strong></span>
         <span>Google Ads: <strong>{googleLabel}</strong></span>
-        <span><Link href="/projects">Підключення Google / імпорт</Link></span>
-        {project.slug==="looqme-think"&&<span>Meta результати: <strong>кліки за посиланням, не підписки</strong></span>}
+        <span><Link href="/api/integrations/google-ads/connect">Google OAuth</Link></span>
+        {selectedSlugs.includes("looqme-think")&&<span>THINK: <strong>кліки за посиланням, не підписки</strong></span>}
       </div>
       <form className="trackerControls" method="get">
+        {unified&&<input type="hidden" name="projects" value={selectedSlugs.join(",")}/>}
         <input type="hidden" name="report" value={report.id}/>
         <div className="trackerControlRow trackerControlRowPrimary">
           <label className="trackerField"><span>Джерело</span>
@@ -345,7 +380,7 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
           <label className="trackerField"><span>Від</span><input type="date" name="from" defaultValue={fromDate}/></label>
           <label className="trackerField"><span>До</span><input type="date" name="to" defaultValue={toDate}/></label>
           <label className="trackerField"><span>Сортування</span>
-            <select name="sort" defaultValue={sort}>
+            <select name="sort" defaultValue={effectiveSort}>
               {METRICS.map(key=><option key={key} value={key}>{({spend:"Спенд",impressions:"Покази",clicks:"Кліки",results:"Результати",ctr:"CTR",cpc:"CPC",cpa:"CPA"} as Record<Sort,string>)[key]}</option>)}
             </select>
           </label>
@@ -358,7 +393,7 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
         </div>
       </form>
       <div className="trackerStatusBar">
-        <span>Напрям: <strong>{project.name}</strong></span>
+        <span>Напрями: <strong>{selectedNames.join(" + ")}</strong></span>
         <span>Зріз: <strong>{report.label}</strong></span>
         <span>Записів: <strong>{filtered.length}</strong></span>
         <span>Період: <strong>{fromDate} — {toDate}</strong></span>
@@ -369,13 +404,19 @@ export async function LooqmeAnalytics({projectId,unified=false,query}:Props){
           {(dims.length?dims:["source" as Dim]).map(dim=><span className="trackerDimensionHeader" key={dim}>{DIMS[dim]}</span>)}
           {["Спенд","Покази","Кліки","Результати","CTR","CPC","CPA"].map(label=><span key={label}>{label}</span>)}
         </div>
-        <div className="trackerTreeBody">{renderNode(tree,dims,columnStyle,sort,order,project.currency)}</div>
+        <div className="trackerTreeBody">{renderNode(tree,dims,columnStyle,effectiveSort,order,currency)}</div>
         {!filtered.length&&<div className="trackerEmpty">
           {effectiveSource==="google"?"Google Ads ще не має завантажених даних для цього зрізу. Перевір Explorer access, авторизуй Google й запусти імпорт.":"За вибраними фільтрами даних немає."}
         </div>}
       </section>
-      {effectiveSource==="all"&&new Set(rows.map(row=>row.source)).size>1&&
-        <div className="trackerStatusBar">Витрати, кліки й покази складаються за джерелами. Різні типи Meta та Google конверсій не складаються: у таких рядках результати й CPA показано як «—».</div>}
+      {currencyMix&&<div className="trackerStatusBar">
+        <strong>Валюти Meta / Google різні.</strong>
+        Спенд показано окремо в USD та UAH. Загальну суму й CPC/CPA без конвертації не рахуємо. За змішаних валют сортуємо за показами.
+      </div>}
+      {metricMix&&<div className="trackerStatusBar">
+        <strong>Різні результативні події.</strong>
+        Ліди, реєстрації, кліки THINK та Google-конверсії не складаються в одну цифру. Для точного CPA обери одне джерело або згрупуй дані за напрямом.
+      </div>}
       {status?.last_error&&<div className="trackerStatusBar">Google Ads: {status.last_error}</div>}
     </main>;
   }finally{await pool.end();}
