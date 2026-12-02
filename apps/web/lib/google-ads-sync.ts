@@ -26,7 +26,7 @@ type Stored = {
 };
 
 const API_VERSION = process.env.GOOGLE_ADS_API_VERSION ?? "v26";
-const CUSTOMER_ID = (process.env.GOOGLE_ADS_CUSTOMER_ID ?? "8116290737").replace(/\\D/g, "");
+const CUSTOMER_ID = (process.env.GOOGLE_ADS_CUSTOMER_ID ?? "8116290737").replace(/\D/g, "");
 
 function number(value: unknown): number {
   const num = Number(value ?? 0);
@@ -67,7 +67,7 @@ async function searchStream(accessToken: string, customerId: string, query: stri
       "Authorization": "Bearer " + accessToken,
       "Content-Type": "application/json",
       ...(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID ? {
-        "login-customer-id": process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID.replace(/\\D/g, "")
+        "login-customer-id": process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID.replace(/\D/g, "")
       } : {})
     },
     body: JSON.stringify({ query }),
@@ -110,7 +110,7 @@ function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, cu
     conversions:m.conversions !== undefined ? number(m.conversions) : null,
     conversionValue:m.conversionsValue !== undefined ? number(m.conversionsValue) : null,
     videoViews:m.videoViews !== undefined ? number(m.videoViews) : null,
-    raw:row as FieldMap
+    raw:row as unknown as FieldMap
   };
 }
 
