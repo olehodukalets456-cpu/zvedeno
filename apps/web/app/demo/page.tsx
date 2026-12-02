@@ -122,19 +122,6 @@ const QUERIES: DemoFact[] = KEYWORDS.map((r,i)=>({
 }));
 function money(n:number):string{return "$"+n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
 function number(n:number):string{return n.toLocaleString("uk-UA",{maximumFractionDigits:0});}
-function aggregate(facts:DemoFact[],first:Dimension,second:Dimension):Grouped[]{
-  const map=new Map<string,Grouped>();
-  for(const f of facts){
-    const a=String(f[first]||"—"),b=String(f[second]||"—"),key=JSON.stringify([a,b]);
-    let r=map.get(key);
-    if(!r){r={key,label:a,second:b,spend:0,impressions:0,clicks:0,conversions:0,hasConversions:false,views:0,hasViews:false,count:0};map.set(key,r);}
-    r.spend+=f.spend;r.impressions+=f.impressions;r.clicks+=f.clicks;
-    if(f.conversions!==null){r.conversions+=f.conversions;r.hasConversions=true;}
-    if(f.views!==null){r.views+=f.views;r.hasViews=true;}
-    r.count++;
-  }
-  return [...map.values()].sort((a,b)=>b.spend-a.spend);
-}
 function formatValue(m:MetricName,r:Grouped,allowConversions:boolean,allowViews:boolean):string{
   if(m==="spend")return money(r.spend);
   if(m==="impressions")return number(r.impressions);
