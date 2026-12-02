@@ -679,7 +679,7 @@ export async function syncAdaptiveReport(input: AdaptiveReportInput): Promise<Ad
     const oldChartIds = (dashboardSheet?.charts ?? []).map((chart) => chart.chartId).filter((id): id is number => id !== undefined);
     requests.push(...dashboardRequests({
       dashboardId,
-      trendId,
+      ...(trendId !== undefined ? { trendId } : {}),
       trendRows: trendTitle ? valuesByTab.get(trendTitle)?.length ?? 0 : 0,
       oldChartIds,
       includeCharts: input.blueprint.includeCharts
