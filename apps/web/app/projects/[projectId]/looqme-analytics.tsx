@@ -95,7 +95,7 @@ function sortNodes(nodes:Node[],sort:Sort,order:string){
   const v=(n:Node)=>sort==="ctr"?(n.impressions?n.clicks/n.impressions:0)
     :sort==="cpc"?(n.clicks?n.spend/n.clicks:0)
     :sort==="cpa"?(n.resultKinds.size===1&&n.results?n.spend/n.results:0)
-    :sort==="results"?n.results:n[sort];
+    :sort==="results"?n.results:sort==="spend"?n.spend:sort==="clicks"?n.clicks:n.impressions;
   return nodes.sort((a,b)=>(order==="asc"?1:-1)*(v(a)-v(b)));
 }
 function renderNode(node:Node,dims:Dim[],columns:CSSProperties,sort:Sort,order:string,currency:string):ReactNode{
@@ -145,14 +145,15 @@ export async function LooqmeAnalytics({projectId,query}:Props){
     const source=requestedSource==="meta"||requestedSource==="google"?requestedSource:"all";
     const effectiveSource=googleOnly?"google":source;
     const preset=single(query.range)||"last7";
-    const to=preset==="custom"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(single(query.to))?single(query.to):dateOffset(0);
-    const from=preset==="custom"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(single(query.from))?single(query.from)
+    const to=preset==="custom"&&/^\d{4}-\d{2}-\d{2}$/.test(single(query.to))?single(query.to):dateOffset(0);
+    const from=preset==="custom"&&/^\d{4}-\d{2}-\d{2}$/.test(single(query.from))?single(query.from)
       :preset==="last30"?dateOffset(-29):preset==="all"?"2026-11-01":dateOffset(-6);
     const fromDate=from<=to?from:to,toDate=from<=to?to:from;
     const dimValues=[single(query.group1),single(query.group2),single(query.group3)];
     const customDims=dimValues.filter((x):x is Dim=>x in DIMS)
       .filter((x,i,arr)=>arr.indexOf(x)===i);
     const dims=customDims.length?customDims:report.groups;
+    const accountFilter=single(query.account);
     const search=single(query.search).trim().toLocaleLowerCase("uk-UA");
     const order=single(query.order)==="asc"?"asc":"desc";
     const requestedSort=single(query.sort);
@@ -221,9 +222,9 @@ export async function LooqmeAnalytics({projectId,query}:Props){
         });
       }
     }
-    const filtered=rows.filter(row=>!search||[
-      row.campaign,row.adGroup,row.creative,row.keyword,row.searchTerm
-    ].some(x=>x.toLocaleLowerCase("uk-UA").includes(search)));
+    const filtered=rows.filter(row=>(!accountFilter||row.account===accountFilter)
+      &&(!search||[row.campaign,row.adGroup,row.creative,row.keyword,row.searchTerm]
+        .some(x=>x.toLocaleLowerCase("uk-UA").includes(search))));
     // Meta data is ad/day; Google uses exactly ONE resource grain per selected view.
     // Never add Google campaign, ad, keyword, and search-term reports together.
     const tree=pivot(filtered,dims);
@@ -269,10 +270,10 @@ export async function LooqmeAnalytics({projectId,query}:Props){
             {googleOnly&&<input type="hidden" name="source" value="google"/>}
           </label>
           <label className="trackerField trackerFieldWide"><span>Кабінет</span>
-            <select defaultValue={effectiveSource}>
-              <option value="all">Усі кабінети</option>
-              <option value="meta">Meta · 112735379517842</option>
-              <option value="google">Google Ads · 811-629-0737</option>
+            <select name="account" defaultValue={accountFilter}>
+              <option value="">Усі кабінети</option>
+              <option value="act_112735379517842">Meta · 112735379517842</option>
+              <option value="811-629-0737">Google Ads · 811-629-0737</option>
             </select>
           </label>
           <label className="trackerField trackerSearch"><span>Пошук</span>
