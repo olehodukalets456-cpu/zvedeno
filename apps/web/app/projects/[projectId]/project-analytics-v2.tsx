@@ -18,13 +18,15 @@ import {
   type AnalyticsDatePreset
 } from "./analytics/analytics-controls";
 import type { ProjectAIReport } from "../../lib/project-ai";
+import { currentWorkspaceUser } from "../../lib/auth/workspace-user";
+import { notFound } from "next/navigation";
 
 type ProjectAnalyticsV2Props = {
   projectId: string;
   query: Record<string, string | string[] | undefined>;
 };
 
-type DimensionKey = "offer" | "creative" | "funnel" | "account" | "date";
+type DimensionKey = "offer" | "campaign" | "creative" | "funnel" | "account" | "date" | "month";
 type SortKey = "spend" | "results" | "cpa" | "clicks" | "impressions" | "ctr" | "cpc";
 type DatePresetKey = "today" | "yesterday" | "last7" | "last14" | "last30" | "last90" | "thisWeek" | "previousWeek" | "thisMonth" | "previousMonth" | "custom";
 type Metrics = Record<string, string | number | null>;
@@ -75,6 +77,8 @@ type Classification = {
 
 const GROUP_OPTIONS: Array<{ value: DimensionKey; label: string }> = [
   { value: "offer", label: "Офер" },
+  { value: "campaign", label: "Кампанія" },
+  { value: "month", label: "Місяць" },
   { value: "creative", label: "Креатив" },
   { value: "funnel", label: "Воронка" },
   { value: "account", label: "Кабінет" },
@@ -297,6 +301,8 @@ function addMetrics(node: TreeNode, row: SourceRow): void {
 function dimensionValue(row: SourceRow, dimension: DimensionKey): string {
   if (dimension === "offer") return row.offer;
   if (dimension === "creative") return row.creativeName;
+  if (dimension === "campaign") return row.campaignName || "Без назви";
+  if (dimension === "month") return row.date.slice(0, 7);
   if (dimension === "funnel") return row.funnel;
   if (dimension === "account") return `${row.accountName || row.accountId} · ${row.accountId}`;
   return row.date;
@@ -393,10 +399,15 @@ function TreeView({ node, groups, currency, sort, order, style }: { node: TreeNo
 }
 
 export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV2Props) {
+  const actor = await currentWorkspaceUser();
+  if (!actor) notFound();
   const { db, pool } = createDatabase();
   try {
-    const [project] = await db.select({ id: projects.id, name: projects.name, currency: projects.currency, timezone: projects.timezone }).from(projects).where(eq(projects.id, projectId)).limit(1);
-    if (!project) return <main className="setupMain"><section className="emptyState"><h1>Проєкт не знайдений</h1></section></main>;
+    const [project] = await db.select({ id: projects.id, workspaceId: projects.workspaceId, slug: projects.slug, name: projects.name, currency: projects.currency, timezone: projects.timezone })
+      .from(projects).where(and(eq(projects.id, projectId), eq(projects.workspaceId, actor.workspaceId))).limit(1);
+    if (!project) notFound();
+    const isLooqme = project.slug.startsWith("looqme-");
+    const groupingOptions = isLooqme ? GROUP_OPTIONS.filter((option) => option.value !== "funnel" && option.value !== "offer") : GROUP_OPTIONS;
 
     const [recipe] = await db.select({ config: reportRecipes.config }).from(reportRecipes).where(and(eq(reportRecipes.projectId, project.id), eq(reportRecipes.enabled, true))).limit(1);
     const config = (recipe?.config ?? {}) as Record<string, unknown>;
@@ -437,11 +448,19 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
     });
 
     const actualOffers = Array.from(new Set(rows.map((row) => row.offer))).filter(Boolean).sort();
-    const tabs = reportTabs(aiReport, config, actualOffers);
-    const activeTab = tabs.find((tab) => tab.key === single(query.report)) ?? tabs[0] ?? { key: "all", label: "Огляд", offer: "", groups: ["creative", "funnel"] as DimensionKey[], sort: "spend" as SortKey, order: "desc" as const };
+    const tabs: ReportTab[] = isLooqme
+      ? [
+          { key: "overview", label: "Зведення", offer: "", groups: ["campaign", "creative"], sort: "spend", order: "desc" },
+          { key: "day", label: "Дні", offer: "", groups: ["date", "campaign"], sort: "spend", order: "desc" },
+          { key: "month", label: "Місяці", offer: "", groups: ["month", "campaign"], sort: "spend", order: "desc" },
+          { key: "campaign", label: "Кампанії", offer: "", groups: ["campaign", "creative"], sort: "spend", order: "desc" },
+          { key: "creative", label: "Креативи", offer: "", groups: ["creative", "campaign"], sort: "spend", order: "desc" }
+        ]
+      : reportTabs(aiReport, config, actualOffers);
+    const activeTab = tabs.find((tab) => tab.key === single(query.report)) ?? tabs[0]!;
     const explicitGroups = GROUP_OPTIONS.some((_, index) => hasQueryKey(query, `group${index + 1}`));
-    const groups = (explicitGroups ? GROUP_OPTIONS.map((_, index) => single(query[`group${index + 1}`])) : activeTab.groups).filter(isDimension).filter((value, index, values) => values.indexOf(value) === index);
-    const offerFilter = hasQueryKey(query, "offer") ? single(query.offer) : activeTab.offer;
+    const groups = (explicitGroups ? GROUP_OPTIONS.map((_, index) => single(query[`group${index + 1}`])) : activeTab.groups).filter(isDimension).filter((value, index, values) => values.indexOf(value) === index && groupingOptions.some((option) => option.value === value));
+    const offerFilter = isLooqme ? "" : hasQueryKey(query, "offer") ? single(query.offer) : activeTab.offer;
     const accountFilter = single(query.account);
     const search = single(query.search).trim().toLocaleLowerCase("uk-UA");
     const requestedSort = single(query.sort);
@@ -451,7 +470,7 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
     const filtered = rows.filter((row) => {
       if (offerFilter && row.offer !== offerFilter) return false;
       if (accountFilter && row.accountId !== accountFilter) return false;
-      if (search && !`${row.creativeName} ${row.adName}`.toLocaleLowerCase("uk-UA").includes(search)) return false;
+      if (search && !`${row.creativeName} ${row.adName} ${row.campaignName}`.toLocaleLowerCase("uk-UA").includes(search)) return false;
       return true;
     });
 
@@ -459,9 +478,9 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
     const style = gridStyle(groups);
     const currency = project.currency ?? "USD";
     const customPresets = presets.map((preset) => preset.value === "custom" ? { ...preset, from: range.from, to: range.to } : preset);
-    const resetTab = tabs.find((tab) => tab.key === "all") ?? activeTab;
+    const resetTab = tabs.find((tab) => tab.key === (isLooqme ? "overview" : "all")) ?? activeTab;
 
-    return <main className="trackerPage aiShell aiAnalyticsPage">
+    return <main className={`trackerPage ${isLooqme ? "looqmeLiveTracker" : "aiShell aiAnalyticsPage"}`}>
       <div className="aiAmbient" aria-hidden="true"><i /><i /><i /></div>
       <header className="trackerHeader">
         <div className="trackerTitle"><span>ID: {project.id.slice(0, 8).toUpperCase()}</span><strong>{project.name.toLocaleUpperCase("uk-UA")} · AI REPORT</strong></div>
@@ -472,11 +491,11 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
 
       <form className="trackerControls" method="get">
         <div className="trackerControlRow trackerControlRowPrimary">
-          <label className="trackerField"><span>Офер</span><select name="offer" defaultValue={offerFilter}><option value="">Усі напрями</option>{Array.from(new Map(tabs.filter((tab) => tab.offer).map((tab) => [tab.offer, tab.label])).entries()).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+          {!isLooqme && <label className="trackerField"><span>Офер</span><select name="offer" defaultValue={offerFilter}><option value="">Усі напрями</option>{Array.from(new Map(tabs.filter((tab) => tab.offer).map((tab) => [tab.offer, tab.label])).entries()).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>}
           <label className="trackerField trackerFieldWide"><span>Кабінет</span><select name="account" defaultValue={accountFilter}><option value="">Усі кабінети</option>{linkedAccounts.map((account) => <option value={account.externalId} key={account.externalId}>{account.name} · {account.externalId}{account.status === "active" ? "" : " · недоступний"}</option>)}</select></label>
           <label className="trackerField trackerSearch"><span>Пошук по крео</span><input name="search" defaultValue={single(query.search)} placeholder="Назва креативу..." /></label>
         </div>
-        <GroupingBuilder options={GROUP_OPTIONS} initialGroups={groups} />
+        <GroupingBuilder options={groupingOptions} initialGroups={groups} />
         <div className="trackerControlRow trackerControlRowBottom">
           <DateRangePicker presets={customPresets} initialPreset={range.key} initialFrom={range.from} initialTo={range.to} />
           <label className="trackerField"><span>Сортування</span><select name="sort" defaultValue={sort}>{SORT_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
@@ -486,7 +505,7 @@ export async function ProjectAnalyticsV2({ projectId, query }: ProjectAnalyticsV
         </div>
       </form>
 
-      <div className="trackerStatusBar"><span>Звіт: <strong>{activeTab.label}</strong></span><span>Креативів: <strong>{new Set(filtered.map((row) => row.creativeName)).size}</strong></span><span>Денних фактів: <strong>{filtered.length}</strong></span><span>Період: <strong>{range.from} — {range.to}</strong></span><span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span><span>Групування: <strong>{groups.length ? groups.map(dimensionLabel).join(" → ") : "тільки total"}</strong></span></div>
+      <div className="trackerStatusBar"><span>Звіт: <strong>{activeTab.label}</strong></span><span>Креативів: <strong>{new Set(filtered.map((row) => row.creativeName)).size}</strong></span><span>Денних фактів: <strong>{filtered.length}</strong></span><span>Період: <strong>{range.from} — {range.to}</strong></span>{!isLooqme && <span>AI: <strong>{aiReport?.status ?? "fallback"}</strong></span>}<span>Групування: <strong>{groups.length ? groups.map(dimensionLabel).join(" → ") : "тільки total"}</strong></span></div>
 
       <section className="trackerTreePanel" key={groups.join("|") || "total"}>
         <div className="trackerTreeHeader trackerTreeRow" style={style}>{(groups.length ? groups : [null]).map((group, index) => <span className="trackerDimensionHeader" key={group ?? index}>{group ? dimensionLabel(group) : "Звіт"}</span>)}<span>Спенд</span><span>Покази</span><span>Кліки</span><span>Результати</span><span>CTR</span><span>CPC</span><span>CPA</span></div>
