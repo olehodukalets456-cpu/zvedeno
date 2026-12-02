@@ -28,16 +28,9 @@ export async function POST(request:NextRequest){
     if(rows.rows.length!==slugs.length){
       return NextResponse.json({error:"Project unavailable in current workspace"},{status:403});
     }
-    let failed=0, updated=0;
-    // Refresh ONLY the requested directions; another client's workspace and
-    // archived reports cannot be modified via this action.
-    for(const slug of slugs){
-      const project=rows.rows.find(r=>r.slug===slug);
-      if(!project)continue;
-      const result=await syncMetaData({projectId:project.id});
-      updated+=result.insights;
-      failed+=result.errors;
-    }
+    // One sync call for all selected directions: the shared ad account is read once.
+    const result=await syncMetaData({projectIds:rows.rows.map(r=>r.id)});
+    const updated=result.insights, failed=result.errors;
     target.searchParams.set("metaSynced",failed?"partial":"ok");
     target.searchParams.set("metaRows",String(updated));
   } catch(error){

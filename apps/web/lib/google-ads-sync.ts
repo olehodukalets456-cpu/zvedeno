@@ -7,7 +7,13 @@ type FieldMap = Record<string, unknown>;
 type GoogleRow = {
   campaign?: { id?: string; name?: string; advertisingChannelType?: string };
   adGroup?: { id?: string; name?: string };
-  adGroupAd?: { ad?: { id?: string; name?: string; type?: string; videoAd?: FieldMap; responsiveSearchAd?: FieldMap } };
+  adGroupAd?: { ad?: {
+    id?: string; name?: string; type?: string;
+    videoAd?: { video?: { asset?: string } };
+    videoResponsiveAd?: { videos?: Array<{ asset?: string }> };
+    responsiveSearchAd?: { headlines?: Array<{ text?: string }> };
+  } };
+  asset?: { resourceName?: string; youtubeVideoAsset?: { youtubeVideoId?: string } };
   adGroupCriterion?: { criterionId?: string; keyword?: { text?: string; matchType?: string } };
   searchTermView?: { searchTerm?: string };
   segments?: { date?: string };
@@ -16,6 +22,7 @@ type GoogleRow = {
 };
 type Batch = { results?: GoogleRow[] };
 type Grain = "campaign_day" | "ad_day" | "keyword_day" | "search_term_day";
+type AdExtras = Map<string, { headline?: string; mediaUrl?: string }>;
 type Stored = {
   projectId: string; customerId: string; grain: Grain; factKey: string; reportDate: string;
   campaignId: string; campaignName: string; adGroupId: string | null; adGroupName: string | null;
@@ -79,7 +86,11 @@ async function searchStream(accessToken: string, customerId: string, query: stri
   return batches.flatMap(batch => batch.results ?? []);
 }
 
-function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, currency: string): Stored | null {
+function kyivToday(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, currency: string, extras: AdExtras): Stored | null {
   const campaignId = String(row.campaign?.id ?? "");
   const campaignName = row.campaign?.name ?? "";
   const direction = classifyLooqmeCampaign(campaignName);
@@ -91,7 +102,11 @@ function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, cu
   const adId = ad?.id ? String(ad.id) : null;
   const keywordText = row.adGroupCriterion?.keyword?.text ?? null;
   const term = row.searchTermView?.searchTerm ?? null;
-  const name = grain === "ad_day" ? (ad?.name || ad?.type || adId || "Google Ad") : null;
+  const extra = adId ? extras.get(adId) : undefined;
+  // Search ads have no name; unnamed ads must not collapse into one "RESPONSIVE_SEARCH_AD" row.
+  const name = grain === "ad_day"
+    ? (ad?.name || extra?.headline || [ad?.type || "Google Ad", adId ? "#" + adId : ""].join(" ").trim())
+    : null;
   const entity = grain === "campaign_day" ? campaignId
     : grain === "ad_day" ? (adId || "")
     : grain === "keyword_day" ? String(row.adGroupCriterion?.criterionId ?? "")
@@ -105,7 +120,7 @@ function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, cu
     campaignId,campaignName,adGroupId,adGroupName:row.adGroup?.name ?? null,
     adId,adName:name,creativeName:name,keywordText,searchTerm:term,
     format:ad?.type ?? row.campaign?.advertisingChannelType ?? null,
-    mediaUrl:null,currency,spend:number(m.costMicros)/1e6,
+    mediaUrl:extra?.mediaUrl ?? null,currency,spend:number(m.costMicros)/1e6,
     impressions:number(m.impressions),clicks:number(m.clicks),
     conversions:m.conversions !== undefined ? number(m.conversions) : null,
     conversionValue:m.conversionsValue !== undefined ? number(m.conversionsValue) : null,
@@ -159,6 +174,43 @@ async function persistRows(pool:ReturnType<typeof createDatabase>["pool"], works
   }
 }
 
+/**
+ * Optional enrichment (headline names for search ads, YouTube previews for video
+ * ads). Every query is isolated: if Google rejects one, the core import still runs.
+ */
+async function loadAdExtras(accessToken:string, time:string): Promise<AdExtras> {
+  const extras:AdExtras=new Map();
+  const safe=async(query:string)=>{
+    try { return await searchStream(accessToken,CUSTOMER_ID,query); }
+    catch(error) { console.warn("Optional Google Ads query skipped",error instanceof Error?error.message:"unknown"); return []; }
+  };
+  const put=(adId:string|undefined,patch:{headline?:string;mediaUrl?:string})=>{
+    if(!adId)return;
+    extras.set(String(adId),{...extras.get(String(adId)),...patch});
+  };
+  for(const row of await safe(`SELECT ad_group_ad.ad.id,ad_group_ad.ad.responsive_search_ad.headlines,metrics.impressions FROM ad_group_ad WHERE ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD' AND ${time}`)) {
+    const headline=row.adGroupAd?.ad?.responsiveSearchAd?.headlines?.find(h=>h.text)?.text;
+    if(headline)put(row.adGroupAd?.ad?.id,{headline});
+  }
+  const youtube=new Map<string,string>();
+  for(const row of await safe("SELECT asset.resource_name,asset.youtube_video_asset.youtube_video_id FROM asset WHERE asset.type = 'YOUTUBE_VIDEO'")) {
+    const id=row.asset?.youtubeVideoAsset?.youtubeVideoId;
+    if(row.asset?.resourceName&&id)youtube.set(row.asset.resourceName,id);
+  }
+  if(youtube.size) {
+    const thumb=(asset?:string)=>{const id=asset?youtube.get(asset):undefined;return id?"https://i.ytimg.com/vi/"+id+"/mqdefault.jpg":undefined;};
+    for(const row of await safe(`SELECT ad_group_ad.ad.id,ad_group_ad.ad.video_responsive_ad.videos,metrics.impressions FROM ad_group_ad WHERE ad_group_ad.ad.type = 'VIDEO_RESPONSIVE_AD' AND ${time}`)) {
+      const url=row.adGroupAd?.ad?.videoResponsiveAd?.videos?.map(v=>thumb(v.asset)).find(Boolean);
+      if(url)put(row.adGroupAd?.ad?.id,{mediaUrl:url});
+    }
+    for(const row of await safe(`SELECT ad_group_ad.ad.id,ad_group_ad.ad.video_ad.video.asset,metrics.impressions FROM ad_group_ad WHERE ad_group_ad.ad.type = 'VIDEO_AD' AND ${time}`)) {
+      const url=thumb(row.adGroupAd?.ad?.videoAd?.video?.asset);
+      if(url)put(row.adGroupAd?.ad?.id,{mediaUrl:url});
+    }
+  }
+  return extras;
+}
+
 export async function syncGoogleAdsWorkspace(workspaceId:string) {
   const {pool}=createDatabase();
   try {
@@ -183,7 +235,7 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
     const currency=currencyRows[0]?.customer?.currencyCode || "USD";
     // The account launched in late 2026; backfill from Nov 1. 
     // Keep a 35-day rolling window to capture delayed conversions.
-    const today=new Date().toISOString().slice(0,10);
+    const today=kyivToday();
     const from="2026-11-01";
     const time=`segments.date BETWEEN '${from}' AND '${today}'`;
     const q: Record<Grain,string> = {
@@ -204,11 +256,30 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
     };
     const counts:Record<Grain,number>={campaign_day:0,ad_day:0,keyword_day:0,search_term_day:0};
     const warnings:string[]=[];
+    const extras=await loadAdExtras(accessToken,time);
     for(const grain of ["campaign_day","ad_day","keyword_day","search_term_day"] as Grain[]) {
       try {
         const raw=await searchStream(accessToken,CUSTOMER_ID,q[grain]);
-        const facts=raw.map(row=>classify(row,projects,grain,currency)).filter((x):x is Stored=>x!==null);
+        if(grain==="campaign_day") {
+          const unassigned=new Map<string,number>();
+          for(const row of raw) {
+            if(classifyLooqmeCampaign(row.campaign?.name ?? ""))continue;
+            const name=row.campaign?.name || String(row.campaign?.id ?? "—");
+            unassigned.set(name,(unassigned.get(name)??0)+number(row.metrics?.costMicros)/1e6);
+          }
+          const list=[...unassigned.entries()].filter(([,spend])=>spend>0).sort((a,b)=>b[1]-a[1]);
+          if(list.length)warnings.push("Нерозподілені кампанії: "+list.map(([n,v])=>n+" ("+v.toFixed(2)+" "+currency+")").join(", "));
+        }
+        const facts=raw.map(row=>classify(row,projects,grain,currency,extras)).filter((x):x is Stored=>x!==null);
         await persistRows(pool,workspaceId,facts);
+        // The full window was re-read: facts Google no longer returns are stale.
+        await pool.query(
+          `DELETE FROM google_ads_daily_facts
+           WHERE workspace_id=$1 AND customer_id=$2 AND grain=$3
+             AND report_date BETWEEN $4::date AND $5::date
+             AND NOT (fact_key = ANY($6::text[]))`,
+          [workspaceId,CUSTOMER_ID,grain,from,today,facts.map(f=>f.factKey)]
+        );
         counts[grain]=facts.length;
       } catch(error) {
         if (grain==="campaign_day") throw error;

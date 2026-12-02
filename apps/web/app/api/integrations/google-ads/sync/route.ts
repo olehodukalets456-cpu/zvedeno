@@ -9,7 +9,10 @@ export async function POST(request: NextRequest) {
   if (!user || !canManageWorkspace(user)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  const url = new URL("/projects", process.env.APP_URL ?? request.nextUrl.origin);
+  const url = new URL("/dashboard", process.env.APP_URL ?? request.nextUrl.origin);
+  const form = await request.formData().catch(() => null);
+  const projects = String(form?.get("projects") ?? "").split(",").filter((slug) => /^looqme-[a-z]+$/.test(slug));
+  if (projects.length) url.searchParams.set("projects", projects.join(","));
   try {
     const result = await syncGoogleAdsWorkspace(user.workspaceId);
     url.searchParams.set("googleAds","synced");

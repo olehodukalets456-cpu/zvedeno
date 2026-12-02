@@ -7,6 +7,7 @@ import {
   reportRecipes,
   syncRuns
 } from "@zvedeno/database";
+import { LOOQME_META_ACCOUNT_ID, LOOQME_PROJECTS } from "@zvedeno/classification";
 import { syncGoogleReports } from "./direction-reports-sync";
 import { syncMetaData } from "./meta-sync";
 
@@ -26,13 +27,15 @@ export type ScheduledSyncSummary = {
  */
 export async function runScheduledSyncCycle(now = new Date()): Promise<ScheduledSyncSummary> {
   const { db, pool } = createDatabase();
-  let rows: Array<{ projectId: string; config: Record<string, unknown> }> = [];
+  let rows: Array<{ projectId: string; slug: string; externalAccountId: string; config: Record<string, unknown> }> = [];
   let lastRuns: Array<{ projectId: string | null; lastSync: Date | string | null }> = [];
 
   try {
     rows = await db
       .select({
         projectId: projects.id,
+        slug: projects.slug,
+        externalAccountId: adAccounts.externalAccountId,
         config: reportRecipes.config
       })
       .from(reportRecipes)
@@ -65,11 +68,20 @@ export async function runScheduledSyncCycle(now = new Date()): Promise<Scheduled
     }
   }
 
+  // Legacy combined LOOQME projects on the shared account mix all directions;
+  // they are not shown anywhere and only burn Meta API quota on every cycle.
+  const looqmeSlugs = new Set<string>(LOOQME_PROJECTS.map((project) => project.slug));
+  const looqmeAccount = LOOQME_META_ACCOUNT_ID.replace(/^act_/, "");
+  rows = rows.filter((row) => row.externalAccountId.replace(/^act_/, "") !== looqmeAccount || looqmeSlugs.has(row.slug));
+
+  // Recipes stored refreshMinutes=1440, which silently turned an hourly
+  // trigger into a daily refresh. Cap it so the schedule decides freshness.
+  const maxRefresh = Math.max(15, Number(process.env.SYNC_MAX_REFRESH_MINUTES ?? 50));
   const grouped = new Map<string, number>();
   for (const row of rows) {
     const config = row.config as RecipeConfig;
     const configured = Number(config.refreshMinutes ?? 60);
-    const refreshMinutes = Number.isFinite(configured) ? Math.max(15, configured) : 60;
+    const refreshMinutes = Math.min(maxRefresh, Number.isFinite(configured) ? Math.max(15, configured) : 60);
     const previous = grouped.get(row.projectId);
     if (previous === undefined || refreshMinutes < previous) grouped.set(row.projectId, refreshMinutes);
   }
@@ -89,12 +101,16 @@ export async function runScheduledSyncCycle(now = new Date()): Promise<Scheduled
     errors: 0
   };
 
-  for (const projectId of dueProjectIds) {
-    const meta = await syncMetaData({ projectId });
-    const sheets = await syncGoogleReports({ projectId });
+  if (dueProjectIds.length) {
+    // One call: projects that share an ad account reuse a single set of Meta API responses.
+    const meta = await syncMetaData({ projectIds: dueProjectIds });
     summary.metaInsights += meta.insights;
+    summary.errors += meta.errors;
+  }
+  for (const projectId of dueProjectIds) {
+    const sheets = await syncGoogleReports({ projectId });
     summary.sheetRows += sheets.appended + sheets.updated;
-    summary.errors += meta.errors + sheets.errors;
+    summary.errors += sheets.errors;
   }
 
   return summary;

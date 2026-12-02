@@ -1,5 +1,5 @@
-import { and, eq } from "drizzle-orm";
-import { belongsToLooqmeDirection, isLooqmeDirection, normalizeCreativeName } from "@zvedeno/classification";
+import { and, eq, gte, inArray, lte, notInArray } from "drizzle-orm";
+import { belongsToLooqmeDirection, classifyLooqmeCampaign, isLooqmeDirection, normalizeCreativeName } from "@zvedeno/classification";
 import {
   adAccounts,
   adMediaAssets,
@@ -117,6 +117,8 @@ type SyncWarning = {
 
 export type MetaSyncOptions = {
   projectId?: string;
+  /** Several projects in one call share every Meta API response (one fetch per account). */
+  projectIds?: string[];
   dateFrom?: string;
   dateTo?: string;
   fullBackfill?: boolean;
@@ -259,6 +261,11 @@ function isoDate(value = new Date()): string {
   return value.toISOString().slice(0, 10);
 }
 
+/** Ad accounts report in Europe/Kyiv; UTC "today" lags two hours behind after midnight. */
+function kyivToday(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 function daysBefore(date: string, days: number): string {
   const value = new Date(`${date}T00:00:00.000Z`);
   value.setUTCDate(value.getUTCDate() - days);
@@ -394,6 +401,34 @@ function errorDetails(error: unknown): Record<string, unknown> {
   };
 }
 
+type FetchCache = Map<string, Promise<unknown[]>>;
+
+/** Collects every page once per account/path/params and memoises it for the whole sync call. */
+function collectWithFieldFallback<T>(
+  cache: FetchCache,
+  client: MetaClient,
+  path: string,
+  params: Record<string, string>,
+  fieldCandidates: string[],
+  stage: string,
+  warnings: SyncWarning[]
+): Promise<T[]> {
+  const key = JSON.stringify([path, params, fieldCandidates]);
+  let pending = cache.get(key) as Promise<T[]> | undefined;
+  if (!pending) {
+    pending = (async () => {
+      const items: T[] = [];
+      await forEachWithFieldFallback<T>(client, path, params, fieldCandidates, stage, warnings, async (item) => {
+        items.push(item);
+      });
+      return items;
+    })();
+    pending.catch(() => cache.delete(key));
+    cache.set(key, pending as Promise<unknown[]>);
+  }
+  return pending;
+}
+
 async function forEachWithFieldFallback<T>(
   client: MetaClient,
   path: string,
@@ -471,16 +506,38 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
       .innerJoin(adAccounts, eq(projectAdAccounts.adAccountId, adAccounts.id))
       .innerJoin(metaConnections, eq(adAccounts.metaConnectionId, metaConnections.id));
 
-    const pairs = options.projectId
-      ? await pairsQuery.where(and(eq(projects.id, options.projectId), eq(projects.archived, false)))
-      : await pairsQuery.where(eq(projects.archived, false));
+    const projectFilter = options.projectIds?.length
+      ? inArray(projects.id, options.projectIds)
+      : options.projectId ? eq(projects.id, options.projectId) : undefined;
+    const pairs = await pairsQuery.where(projectFilter
+      ? and(projectFilter, eq(projects.archived, false))
+      : eq(projects.archived, false));
 
     summary.projects = new Set(pairs.map((pair) => pair.projectId)).size;
     summary.accounts = pairs.length;
+    const fetchCache: FetchCache = new Map();
 
     for (const pair of pairs) {
       const now = new Date();
       const warnings: SyncWarning[] = [];
+
+      // Manual button + scheduled run must not import the same project concurrently.
+      const [active] = await db
+        .select({ id: syncRuns.id })
+        .from(syncRuns)
+        .where(and(
+          eq(syncRuns.projectId, pair.projectId),
+          eq(syncRuns.adAccountId, pair.accountId),
+          eq(syncRuns.jobType, "meta_sync"),
+          eq(syncRuns.status, "running"),
+          gte(syncRuns.startedAt, new Date(now.getTime() - 10 * 60 * 1000))
+        ))
+        .limit(1);
+      if (active) {
+        console.warn("Meta sync already running; skipped", pair.projectId);
+        continue;
+      }
+
       const [run] = await db
         .insert(syncRuns)
         .values({
@@ -502,7 +559,8 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
 
       try {
         const config = await loadRecipeConfig(db, pair.projectId);
-        const today = options.dateTo ?? isoDate();
+        const direction = isLooqmeDirection(config.looqmeDirection) ? config.looqmeDirection : null;
+        const today = options.dateTo ?? kyivToday();
         const configuredStart = options.dateFrom ?? config.startDate ?? daysBefore(today, 90);
         const lookbackDays = Math.max(1, Number(config.lookbackDays ?? process.env.SYNC_LOOKBACK_DAYS ?? 28));
         const [previousSuccess] = await db
@@ -526,18 +584,11 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           apiVersion: process.env.META_GRAPH_API_VERSION ?? "v23.0"
         });
         const account = accountPath(pair.externalAccountId);
+        const belongs = (campaignName: string | undefined) =>
+          !direction || belongsToLooqmeDirection(campaignName ?? "", direction);
 
         const campaignMap = new Map<string, string>();
-        for await (const campaign of client.paginate<MetaCampaign>(`${account}/campaigns`, {
-          fields: "id,name,objective,status,effective_status,updated_time",
-          limit: "500"
-        })) {
-          // Several LOOQME directions share one ad account. Only persist campaigns
-          // belonging to this reporting project to avoid duplicated Meta spend.
-          if (isLooqmeDirection(config.looqmeDirection) &&
-              !belongsToLooqmeDirection(campaign.name, config.looqmeDirection)) {
-            continue;
-          }
+        const saveCampaign = async (campaign: MetaCampaign) => {
           const [saved] = await db
             .insert(campaigns)
             .values({
@@ -556,28 +607,36 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               set: {
                 // Campaign identities are shared by four project-scoped reports.
                 // Do NOT reassign this global campaign record on every sync.
-                // Direction isolation is on dailyInsights.projectId and the 
-                // filtered campaign map built above.
+                // Direction isolation is on dailyInsights.projectId.
                 name: campaign.name,
-                objective: campaign.objective,
-                status: campaign.status,
-                effectiveStatus: campaign.effective_status,
-                raw: campaign,
+                ...(campaign.objective ? {
+                  objective: campaign.objective,
+                  status: campaign.status,
+                  effectiveStatus: campaign.effective_status,
+                  raw: campaign
+                } : {}),
                 updatedAt: now
               }
             })
             .returning({ id: campaigns.id });
           if (!saved) throw new Error(`Failed to save Meta campaign ${campaign.id}`);
           campaignMap.set(campaign.id, saved.id);
+          return saved.id;
+        };
+
+        const campaignList = await collectWithFieldFallback<MetaCampaign>(
+          fetchCache, client, `${account}/campaigns`, { limit: "500" },
+          ["id,name,objective,status,effective_status,updated_time"], "campaigns", warnings
+        );
+        for (const campaign of campaignList) {
+          // Several LOOQME directions share one ad account. Only persist campaigns
+          // belonging to this reporting project to avoid duplicated Meta spend.
+          if (!belongs(campaign.name)) continue;
+          await saveCampaign(campaign);
         }
 
         const adSetMap = new Map<string, string>();
-        for await (const adSet of client.paginate<MetaAdSet>(`${account}/adsets`, {
-          fields: "id,name,campaign_id,optimization_goal,status,effective_status,updated_time",
-          limit: "500"
-        })) {
-          const campaignId = campaignMap.get(adSet.campaign_id);
-          if (!campaignId) continue;
+        const saveAdSet = async (adSet: MetaAdSet, campaignId: string) => {
           const [saved] = await db
             .insert(adSets)
             .values({
@@ -595,100 +654,125 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               set: {
                 campaignId,
                 name: adSet.name,
-                optimizationGoal: adSet.optimization_goal,
-                status: adSet.effective_status ?? adSet.status,
-                raw: adSet,
+                ...(adSet.optimization_goal ? {
+                  optimizationGoal: adSet.optimization_goal,
+                  status: adSet.effective_status ?? adSet.status,
+                  raw: adSet
+                } : {}),
                 updatedAt: now
               }
             })
             .returning({ id: adSets.id });
           if (!saved) throw new Error(`Failed to save Meta ad set ${adSet.id}`);
           adSetMap.set(adSet.id, saved.id);
+          return saved.id;
+        };
+
+        // promoted_object tells which conversion Ads Manager counts as "Results".
+        const adSetList = await collectWithFieldFallback<MetaAdSet>(
+          fetchCache, client, `${account}/adsets`, { limit: "500" },
+          [
+            "id,name,campaign_id,optimization_goal,promoted_object,status,effective_status,updated_time",
+            "id,name,campaign_id,optimization_goal,status,effective_status,updated_time"
+          ],
+          "adsets", warnings
+        );
+        for (const adSet of adSetList) {
+          const campaignId = campaignMap.get(adSet.campaign_id);
+          if (!campaignId) continue;
+          await saveAdSet(adSet, campaignId);
         }
 
         const adMap = new Map<string, { adId: string; assetId: string }>();
-        const adsReceived = await forEachWithFieldFallback<MetaAd>(
-          client,
-          `${account}/ads`,
-          { limit: "500" },
-          [ENRICHED_AD_FIELDS, BASIC_AD_FIELDS, MINIMAL_AD_FIELDS],
-          "ads",
-          warnings,
-          async (ad) => {
-            const campaignId = campaignMap.get(ad.campaign_id);
-            const adSetId = adSetMap.get(ad.adset_id);
-            if (!campaignId || !adSetId) return;
-
-            const normalizedName = normalizeCreativeName(ad.name);
-            const [savedAd] = await db
-              .insert(ads)
-              .values({
-                workspaceId: pair.workspaceId,
-                adAccountId: pair.accountId,
+        const saveAd = async (ad: MetaAd, campaignId: string, adSetId: string) => {
+          const normalizedName = normalizeCreativeName(ad.name);
+          const [savedAd] = await db
+            .insert(ads)
+            .values({
+              workspaceId: pair.workspaceId,
+              adAccountId: pair.accountId,
+              campaignId,
+              adSetId,
+              externalAdId: ad.id,
+              externalCreativeId: ad.creative?.id,
+              name: ad.name,
+              normalizedCreativeName: normalizedName,
+              status: ad.effective_status ?? ad.status,
+              raw: ad
+            })
+            .onConflictDoUpdate({
+              target: [ads.adAccountId, ads.externalAdId],
+              set: {
                 campaignId,
                 adSetId,
-                externalAdId: ad.id,
-                externalCreativeId: ad.creative?.id,
                 name: ad.name,
                 normalizedCreativeName: normalizedName,
-                status: ad.effective_status ?? ad.status,
-                raw: ad
-              })
-              .onConflictDoUpdate({
-                target: [ads.adAccountId, ads.externalAdId],
-                set: {
-                  campaignId,
-                  adSetId,
-                  externalCreativeId: ad.creative?.id,
-                  name: ad.name,
-                  normalizedCreativeName: normalizedName,
+                ...(ad.creative ? {
+                  externalCreativeId: ad.creative.id,
                   status: ad.effective_status ?? ad.status,
-                  raw: ad,
-                  updatedAt: now
-                }
-              })
-              .returning({ id: ads.id });
-            if (!savedAd) throw new Error(`Failed to save Meta ad ${ad.id}`);
+                  raw: ad
+                } : {}),
+                updatedAt: now
+              }
+            })
+            .returning({ id: ads.id });
+          if (!savedAd) throw new Error(`Failed to save Meta ad ${ad.id}`);
 
-            const [asset] = await db
-              .insert(mediaAssets)
-              .values({
-                workspaceId: pair.workspaceId,
-                projectId: pair.projectId,
+          const thumbnail = ad.creative?.thumbnail_url ?? ad.creative?.image_url;
+          const [asset] = await db
+            .insert(mediaAssets)
+            .values({
+              workspaceId: pair.workspaceId,
+              projectId: pair.projectId,
+              canonicalName: ad.name,
+              normalizedName,
+              type: inferAssetType(ad.creative),
+              externalVideoId: extractVideoId(ad.creative),
+              thumbnailUrl: thumbnail,
+              firstSeenAt: now,
+              lastSeenAt: now
+            })
+            .onConflictDoUpdate({
+              target: [mediaAssets.projectId, mediaAssets.normalizedName],
+              set: {
                 canonicalName: ad.name,
-                normalizedName,
-                type: inferAssetType(ad.creative),
-                externalVideoId: extractVideoId(ad.creative),
-                thumbnailUrl: ad.creative?.thumbnail_url ?? ad.creative?.image_url,
-                firstSeenAt: now,
-                lastSeenAt: now
-              })
-              .onConflictDoUpdate({
-                target: [mediaAssets.projectId, mediaAssets.normalizedName],
-                set: {
-                  canonicalName: ad.name,
+                // Stubs built from Insights have no creative: keep the last known preview.
+                ...(ad.creative ? {
                   type: inferAssetType(ad.creative),
                   externalVideoId: extractVideoId(ad.creative),
-                  thumbnailUrl: ad.creative?.thumbnail_url ?? ad.creative?.image_url,
-                  lastSeenAt: now,
-                  updatedAt: now
-                }
-              })
-              .returning({ id: mediaAssets.id });
-            if (!asset) throw new Error(`Failed to save media asset for ad ${ad.id}`);
+                  ...(thumbnail ? { thumbnailUrl: thumbnail } : {})
+                } : {}),
+                lastSeenAt: now,
+                updatedAt: now
+              }
+            })
+            .returning({ id: mediaAssets.id });
+          if (!asset) throw new Error(`Failed to save media asset for ad ${ad.id}`);
 
-            await db
-              .insert(adMediaAssets)
-              .values({ adId: savedAd.id, mediaAssetId: asset.id })
-              .onConflictDoNothing();
+          await db
+            .insert(adMediaAssets)
+            .values({ adId: savedAd.id, mediaAssetId: asset.id })
+            .onConflictDoNothing();
 
-            adMap.set(ad.id, { adId: savedAd.id, assetId: asset.id });
-          }
+          const entry = { adId: savedAd.id, assetId: asset.id };
+          adMap.set(ad.id, entry);
+          return entry;
+        };
+
+        const adList = await collectWithFieldFallback<MetaAd>(
+          fetchCache, client, `${account}/ads`, { limit: "500" },
+          [ENRICHED_AD_FIELDS, BASIC_AD_FIELDS, MINIMAL_AD_FIELDS], "ads", warnings
         );
+        for (const ad of adList) {
+          const campaignId = campaignMap.get(ad.campaign_id);
+          const adSetId = adSetMap.get(ad.adset_id);
+          if (!campaignId || !adSetId) continue;
+          await saveAd(ad, campaignId, adSetId);
+        }
+        const adsReceived = adList.length;
 
-        const received = await forEachWithFieldFallback<MetaInsight>(
-          client,
-          `${account}/insights`,
+        const insightsList = await collectWithFieldFallback<MetaInsight>(
+          fetchCache, client, `${account}/insights`,
           {
             level: "ad",
             time_increment: "1",
@@ -696,58 +780,103 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             limit: "500"
           },
           [FULL_INSIGHT_FIELDS, VALUE_INSIGHT_FIELDS, ACTION_VALUE_INSIGHT_FIELDS, CORE_INSIGHT_FIELDS],
-          "insights",
-          warnings,
-          async (insight) => {
-            if (!insight.ad_id || !insight.date_start) return;
-            const localAd = adMap.get(insight.ad_id);
-            const campaignId = insight.campaign_id ? campaignMap.get(insight.campaign_id) : undefined;
-            const adSetId = insight.adset_id ? adSetMap.get(insight.adset_id) : undefined;
-            // Account-wide Insights are returned even for other LOOQME directions.
-            // Never import those facts into this project and inflate its totals.
-            if (isLooqmeDirection(config.looqmeDirection) &&
-                (!campaignId || !adSetId || !localAd)) return;
-            const factKey = [
-              pair.projectId,
-              pair.accountId,
-              insight.date_start,
-              insight.ad_id,
-              "none",
-              "default"
-            ].join(":");
+          "insights", warnings
+        );
 
-            await db
-              .insert(dailyInsights)
-              .values({
-                workspaceId: pair.workspaceId,
-                projectId: pair.projectId,
-                adAccountId: pair.accountId,
+        const keptFactKeys: string[] = [];
+        const unclassified = new Map<string, number>();
+        let received = 0;
+        for (const insight of insightsList) {
+          if (!insight.ad_id || !insight.date_start) continue;
+          if (direction && !classifyLooqmeCampaign(insight.campaign_name ?? "")) {
+            const name = insight.campaign_name || insight.campaign_id || "—";
+            unclassified.set(name, (unclassified.get(name) ?? 0) + (numberValue(insight.spend) ?? 0));
+          }
+          // Classify by the campaign name inside the Insights row itself. The
+          // /campaigns and /ads lists omit ARCHIVED/DELETED objects, which used
+          // to drop their historical spend silently.
+          if (!belongs(insight.campaign_name)) continue;
+
+          let campaignId = insight.campaign_id ? campaignMap.get(insight.campaign_id) : undefined;
+          if (!campaignId && insight.campaign_id) {
+            campaignId = await saveCampaign({ id: insight.campaign_id, name: insight.campaign_name ?? insight.campaign_id });
+          }
+          let adSetId = insight.adset_id ? adSetMap.get(insight.adset_id) : undefined;
+          if (!adSetId && insight.adset_id && campaignId) {
+            adSetId = await saveAdSet({ id: insight.adset_id, name: insight.adset_name ?? insight.adset_id, campaign_id: insight.campaign_id ?? "" }, campaignId);
+          }
+          let localAd = adMap.get(insight.ad_id);
+          if (!localAd && campaignId && adSetId) {
+            localAd = await saveAd({
+              id: insight.ad_id,
+              name: insight.ad_name ?? insight.ad_id,
+              campaign_id: insight.campaign_id ?? "",
+              adset_id: insight.adset_id ?? ""
+            }, campaignId, adSetId);
+          }
+          if (direction && (!campaignId || !adSetId || !localAd)) continue;
+
+          const factKey = [
+            pair.projectId,
+            pair.accountId,
+            insight.date_start,
+            insight.ad_id,
+            "none",
+            "default"
+          ].join(":");
+          keptFactKeys.push(factKey);
+          received += 1;
+
+          await db
+            .insert(dailyInsights)
+            .values({
+              workspaceId: pair.workspaceId,
+              projectId: pair.projectId,
+              adAccountId: pair.accountId,
+              campaignId,
+              adSetId,
+              adId: localAd?.adId,
+              mediaAssetId: localAd?.assetId,
+              insightDate: insight.date_start,
+              factKey,
+              entityLevel: "ad",
+              entityExternalId: insight.ad_id,
+              metrics: insightMetrics(insight),
+              sourceUpdatedAt: now
+            })
+            .onConflictDoUpdate({
+              target: [dailyInsights.workspaceId, dailyInsights.factKey],
+              set: {
                 campaignId,
                 adSetId,
                 adId: localAd?.adId,
                 mediaAssetId: localAd?.assetId,
-                insightDate: insight.date_start,
-                factKey,
-                entityLevel: "ad",
-                entityExternalId: insight.ad_id,
                 metrics: insightMetrics(insight),
-                sourceUpdatedAt: now
-              })
-              .onConflictDoUpdate({
-                target: [dailyInsights.workspaceId, dailyInsights.factKey],
-                set: {
-                  campaignId,
-                  adSetId,
-                  adId: localAd?.adId,
-                  mediaAssetId: localAd?.assetId,
-                  metrics: insightMetrics(insight),
-                  sourceUpdatedAt: now,
-                  updatedAt: now
-                }
-              });
-          }
-        );
+                sourceUpdatedAt: now,
+                updatedAt: now
+              }
+            });
+        }
 
+        // The whole window [dateFrom, today] was re-read successfully. Facts in it
+        // that Meta no longer returns for this project (campaign renamed into
+        // another direction, ad removed, data revised) are stale and would be
+        // double-counted, so they are removed for this project/account only.
+        const staleFilter = and(
+          eq(dailyInsights.projectId, pair.projectId),
+          eq(dailyInsights.adAccountId, pair.accountId),
+          eq(dailyInsights.entityLevel, "ad"),
+          gte(dailyInsights.insightDate, dateFrom),
+          lte(dailyInsights.insightDate, today)
+        );
+        const removed = await db
+          .delete(dailyInsights)
+          .where(keptFactKeys.length ? and(staleFilter, notInArray(dailyInsights.factKey, keptFactKeys)) : staleFilter)
+          .returning({ id: dailyInsights.id });
+
+        const unclassifiedList = Array.from(unclassified.entries())
+          .map(([campaign, spend]) => ({ campaign, spend: Math.round(spend * 100) / 100 }))
+          .sort((a, b) => b.spend - a.spend);
         summary.insights += received;
         await db
           .update(adAccounts)
@@ -765,6 +894,8 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               dateTo: today,
               account: pair.externalAccountId,
               adsReceived,
+              staleRemoved: removed.length,
+              unclassified: unclassifiedList,
               warnings
             }
           })

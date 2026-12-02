@@ -1,9 +1,16 @@
-name: Manual Zvedeno sync (fallback)
+name: Zvedeno hourly sync
 
-# Production schedule runs in Vercel Cron (vercel.json).
-# Do not schedule a second GitHub job against an old/hardcoded domain.
+# Vercel Hobby cron can only run once a day (vercel.json keeps that as a backstop).
+# This job calls the same protected endpoint every hour. Requires repository
+# secret CRON_SECRET and variable ZVEDENO_BASE_URL (https://traffb.online).
 on:
+  schedule:
+    - cron: "11 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: zvedeno-sync
+  cancel-in-progress: false
 
 permissions:
   contents: read
