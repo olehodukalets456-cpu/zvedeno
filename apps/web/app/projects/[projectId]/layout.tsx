@@ -20,7 +20,7 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
   const { db, pool } = createDatabase();
   try {
     const projectOptions = await db
-      .select({ id: projects.id, name: projects.name })
+      .select({ id: projects.id, name: projects.name, slug: projects.slug })
       .from(projects)
       .where(and(eq(projects.workspaceId, currentUser.workspaceId), eq(projects.archived, false)))
       .orderBy(asc(projects.name));
@@ -29,11 +29,16 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
       redirect("/projects?error=project_not_found");
     }
 
+    const currentProject = projectOptions.find((project) => project.id === projectId);
+    const visibleProjects = currentProject?.slug.startsWith("looqme-")
+      ? projectOptions.filter((project) => project.slug.startsWith("looqme-"))
+      : projectOptions;
+
     return (
       <div className="workspaceProjectShell">
         <ProjectNav
           currentProjectId={projectId}
-          projects={projectOptions}
+          projects={visibleProjects}
           userLabel={currentUser.name ?? currentUser.email}
           role={currentUser.role}
         />
