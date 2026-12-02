@@ -23,6 +23,7 @@ function forbiddenResponse(request: NextRequest): NextResponse {
 export default async function proxy(request: NextRequest) {
   const access = await currentWorkspaceAccess();
   if (access.status === "anonymous") return loginRedirect(request);
+  if (access.status === "email_unverified") return loginRedirect(request, "verify_email");
   if (access.status !== "allowed") return loginRedirect(request, "not_invited");
 
   const pathname = request.nextUrl.pathname;
@@ -31,6 +32,8 @@ export default async function proxy(request: NextRequest) {
     pathname.startsWith("/api/users") ||
     pathname.startsWith("/api/integrations") ||
     (pathname === "/api/projects" && isMutation) ||
+    (pathname.startsWith("/api/projects/") && pathname.endsWith("/sync")) ||
+    pathname.startsWith("/api/projects/looqme-import") ||
     pathname.includes("/settings");
 
   if (isAdminOnly && !canManageWorkspace(access.user)) return forbiddenResponse(request);
@@ -46,6 +49,8 @@ export const config = {
     "/users/:path*",
     "/api/projects/:path*",
     "/api/users/:path*",
-    "/api/integrations/:path*"
+    "/api/integrations/:path*",
+    "/api/reports/:path*",
+    "/r/:path*"
   ]
 };
