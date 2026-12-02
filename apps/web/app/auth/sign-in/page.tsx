@@ -70,6 +70,13 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
                 Owner-доступ для <strong>{owner?.email}</strong> уже підготовлений. Задай свій пароль праворуч — це і буде твій кабінет.
               </div>
             )}
+            {error === "verify_email" && (
+              <div className="configNotice authInviteNotice">
+                Для доступу до рекламної статистики потрібно один раз підтвердити email.
+                Якщо листа немає, вийди з поточного сеансу й увійди ще раз: Neon Auth надішле посилання підтвердження.
+                Перевір також папку «Спам».
+              </div>
+            )}
             {error === "not_invited" && (
               <div className="errorNotice authInviteNotice">
                 Цей email не має доступу до workspace. Owner або admin має спочатку додати його в розділі «Користувачі».
