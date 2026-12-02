@@ -1,5 +1,12 @@
 # LOOQME → Zvedeno migration (no downtime)
 
+## Confirmed integration inputs (2026-12-02)
+- Target domain: `traffb.online`; added to Vercel project `zvedeno` for preview branch `feat/looqme-project-workspace`, not assigned to production.
+- DNS is currently **misconfigured for Vercel** (current A records resolve to GitHub Pages IPs). Do not change DNS / production until preview, OAuth, and data checks pass. At cutover, confirm Vercel's current recommended A/CNAME records in its domain settings.
+- LOOQME Meta account: `act_112735379517842` (account number confirmed, authentication still pending).
+- Google Ads API access was moved to Google Cloud project-based approvals on 2026-09-09. New setup needs API enabled, Explorer or higher access for production account reporting, and an OAuth principal with Google Ads account access. Developer tokens are sunset and not required. Official guide: https://developers.google.com/google-ads/api/docs/api-policy/developer-token
+- Existing Google Sheets OAuth in Zvedeno does not authorize Google Ads. A separate `https://www.googleapis.com/auth/adwords` authorization is required; do not silently broaden existing scopes.
+
 ## Target
 One Zvedeno workspace with four switchable reporting projects:
 - LOOQME Hub
@@ -29,13 +36,13 @@ Meta and Google Ads must remain separate sources until their metrics are reconci
 - Vercel build no longer runs `drizzle-kit push --force` against the production DB.
 
 ## Still required before switching
-1. Choose and own the **new exact domain**. Add it to the existing Vercel `zvedeno` project, verify DNS, and assign production only after tested preview.
-2. Set `APP_URL=https://NEW_DOMAIN` for production, and update **Meta Allowed OAuth Redirect URI** `https://NEW_DOMAIN/api/integrations/meta/callback`, **Google Authorized Redirect URI** `https://NEW_DOMAIN/api/integrations/google/callback`. Verify Neon Auth callback/allowed-origins if applicable. Never paste credentials into GitHub source.
+1. The target domain **`traffb.online`** is confirmed and attached to the `zvedeno` Vercel **preview branch**; configure its DNS after testing, then assign it to production at cutover. Current DNS does not point to Vercel.
+2. Set `APP_URL=https://traffb.online` for production, and update **Meta Allowed OAuth Redirect URI** `https://traffb.online/api/integrations/meta/callback`, **Google Authorized Redirect URI** `https://traffb.online/api/integrations/google/callback`. Verify Neon Auth callback/allowed-origins if applicable. Never paste credentials into GitHub source.
 3. Ensure `CRON_SECRET` is configured in **Vercel**, and that protected `/api/cron/hourly-sync` actually returns success; GitHub backup manually requires the same secret plus `ZVEDENO_BASE_URL`.
 4. Link Meta account `act_112735379517842` in Zvedeno. It is **not present in the existing Zvedeno Neon database as of 2026-12-02**. Use Meta OAuth or a separately supplied System User Token configured as a Vercel secret. A token in LOOQME GitHub Secrets cannot automatically be read from Zvedeno.
 5. Run one-click project setup on /projects. Start full backfill per project from 2026-11-01; confirm that an ad-day from one campaign exists in exactly one LOOQME direction.
 6. Reconcile Meta spend and result metrics against the old Sheet for the same date range/currency/attribution settings. Keep old exporter scheduled until two consistent daily runs are verified, then explicitly disable the old exporter.
-7. **Google Ads is not connected yet.** Existing Google OAuth/Sheets access is **not** a Google Ads data connector. Implement a separate Google Ads ingestion with Google Ads API developer token + ads OAuth (`https://www.googleapis.com/auth/adwords`) and customer ID; then reconcile campaign and ad data before combining totals.
+7. **Google Ads is not connected yet.** Existing Google OAuth/Sheets access is **not** a Google Ads data connector. Enable the Google Ads API in a Google Cloud project and acquire Explorer (or higher) production access there (new applications no longer use developer tokens). Implement separate Google Ads OAuth (`https://www.googleapis.com/auth/adwords`), the Google Ads customer ID, and ingestion at customer/campaign/ad group/ad/asset levels as available; then reconcile spend, clicks, actions, and creative granularity before combining totals.
 8. Pipedrive may be implemented later as an independent CRM source, keyed to actual lead IDs and preserved attribution.
 
 ## Non-negotiable data rules
