@@ -14,9 +14,9 @@ type GoogleRow = {
     responsiveSearchAd?: { headlines?: Array<{ text?: string }> };
   } };
   asset?: { resourceName?: string; youtubeVideoAsset?: { youtubeVideoId?: string } };
+  segments?: { date?: string; conversionActionName?: string };
   adGroupCriterion?: { criterionId?: string; keyword?: { text?: string; matchType?: string } };
   searchTermView?: { searchTerm?: string };
-  segments?: { date?: string };
   metrics?: { costMicros?: string; clicks?: string; impressions?: string; conversions?: string; conversionsValue?: string; videoViews?: string };
   customer?: { currencyCode?: string };
 };
@@ -90,7 +90,24 @@ function kyivToday(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, currency: string, extras: AdExtras): Stored | null {
+/** Same identity for a metrics row and its per-conversion-action rows. */
+function factIdentity(row: GoogleRow, grain: Grain): string | null {
+  const campaignId = row.campaign?.id ? String(row.campaign.id) : "";
+  const date = row.segments?.date;
+  if (!campaignId || !date) return null;
+  const adGroupId = row.adGroup?.id ? String(row.adGroup.id) : "";
+  const adId = row.adGroupAd?.ad?.id ? String(row.adGroupAd.ad.id) : "";
+  const entity = grain === "campaign_day" ? campaignId
+    : grain === "ad_day" ? adId
+    : grain === "keyword_day" ? String(row.adGroupCriterion?.criterionId ?? "")
+    : row.searchTermView?.searchTerm ?? "";
+  if (!entity) return null;
+  return [CUSTOMER_ID,grain,date,campaignId,adGroupId,entity].join("|");
+}
+
+type ConversionsByAction = Map<string, Record<string, number>>;
+
+function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, currency: string, extras: AdExtras, byAction?: ConversionsByAction): Stored | null {
   const campaignId = String(row.campaign?.id ?? "");
   const campaignName = row.campaign?.name ?? "";
   const direction = classifyLooqmeCampaign(campaignName);
@@ -125,7 +142,8 @@ function classify(row: GoogleRow, projects: Map<string,string>, grain: Grain, cu
     conversions:m.conversions !== undefined ? number(m.conversions) : null,
     conversionValue:m.conversionsValue !== undefined ? number(m.conversionsValue) : null,
     videoViews:m.videoViews !== undefined ? number(m.videoViews) : null,
-    raw:row as unknown as FieldMap
+    // conv: conversions split by conversion action (trial, registration, lead…).
+    raw:{...(row as unknown as FieldMap), conv: byAction?.get(identity) ?? {}} as unknown as FieldMap
   };
 }
 
@@ -257,6 +275,14 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
     const counts:Record<Grain,number>={campaign_day:0,ad_day:0,keyword_day:0,search_term_day:0};
     const warnings:string[]=[];
     const extras=await loadAdExtras(accessToken,time);
+    // Same views segmented by conversion action; cost metrics cannot be combined
+    // with that segment, so it is a separate, optional query per grain.
+    const conv: Record<Grain,string> = {
+      campaign_day:`SELECT segments.date,campaign.id,segments.conversion_action_name,metrics.conversions FROM campaign WHERE ${time} AND metrics.conversions > 0`,
+      ad_day:`SELECT segments.date,campaign.id,ad_group.id,ad_group_ad.ad.id,segments.conversion_action_name,metrics.conversions FROM ad_group_ad WHERE ${time} AND metrics.conversions > 0`,
+      keyword_day:`SELECT segments.date,campaign.id,ad_group.id,ad_group_criterion.criterion_id,segments.conversion_action_name,metrics.conversions FROM keyword_view WHERE ${time} AND metrics.conversions > 0`,
+      search_term_day:`SELECT segments.date,campaign.id,ad_group.id,search_term_view.search_term,segments.conversion_action_name,metrics.conversions FROM search_term_view WHERE ${time} AND metrics.conversions > 0`
+    };
     for(const grain of ["campaign_day","ad_day","keyword_day","search_term_day"] as Grain[]) {
       try {
         const raw=await searchStream(accessToken,CUSTOMER_ID,q[grain]);
@@ -270,7 +296,19 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
           const list=[...unassigned.entries()].filter(([,spend])=>spend>0).sort((a,b)=>b[1]-a[1]);
           if(list.length)warnings.push("Нерозподілені кампанії: "+list.map(([n,v])=>n+" ("+v.toFixed(2)+" "+currency+")").join(", "));
         }
-        const facts=raw.map(row=>classify(row,projects,grain,currency,extras)).filter((x):x is Stored=>x!==null);
+        const byAction:ConversionsByAction=new Map();
+        try {
+          for(const row of await searchStream(accessToken,CUSTOMER_ID,conv[grain])) {
+            const identity=factIdentity(row,grain), action=row.segments?.conversionActionName;
+            if(!identity||!action)continue;
+            const entry=byAction.get(identity)??{};
+            entry[action]=(entry[action]??0)+number(row.metrics?.conversions);
+            byAction.set(identity,entry);
+          }
+        } catch(error) {
+          warnings.push(grain+" conversions by action: "+(error instanceof Error ? error.message : "unsupported"));
+        }
+        const facts=raw.map(row=>classify(row,projects,grain,currency,extras,byAction)).filter((x):x is Stored=>x!==null);
         await persistRows(pool,workspaceId,facts);
         // The full window was re-read: facts Google no longer returns are stale.
         await pool.query(

@@ -132,3 +132,34 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktLinkCell { display: flex; align-items: center; }
 .ktLinkCell input { width: 300px; height: 24px; background: var(--kt-bg); color: var(--kt-muted); border: 1px solid var(--kt-line-2); border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, monospace; }
 .ktLinkCell .ktBtn { height: 24px; margin-left: 6px; }
+
+/* groupings (Keitaro-like chips) */
+.ktGroups { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--kt-line); margin-top: 2px; }
+.ktGroups .ktGroupLabel { margin-left: 0; margin-right: 4px; }
+.ktChip { display: inline-flex; align-items: center; height: 28px; border-radius: 14px; background: var(--kt-accent-bg); border: 1px solid rgba(62,207,142,.35); color: var(--kt-text); font-size: 12px; font-weight: 600; overflow: hidden; }
+.ktChipName { padding: 0 10px; }
+.ktChipBtn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 100%; color: var(--kt-accent) !important; font-size: 14px; }
+.ktChipBtn:hover { background: rgba(62,207,142,.22); }
+.ktChipX { color: var(--kt-muted) !important; }
+.ktChipX:hover { color: #e5675a !important; background: rgba(229,103,90,.15); }
+.ktChip + .ktChip::before { content: ""; }
+.ktFilters select.ktAddGroup { border-style: dashed; color: var(--kt-accent); border-radius: 14px; }
+.ktViewSwitch { display: inline-flex; margin-left: auto; border: 1px solid var(--kt-line-2); border-radius: 4px; overflow: hidden; }
+.ktViewSwitch a { padding: 5px 10px; font-size: 12px; color: var(--kt-muted); }
+.ktViewSwitch a.isActive { background: var(--kt-panel-2); color: var(--kt-text); }
+
+/* flat table: only the first grouping column is sticky */
+.ktTable td.ktDimCol, .ktTable th.ktDimCol { position: static; min-width: 200px; max-width: 420px; }
+.ktTable td.ktZero { color: #59606c; }
+
+/* column picker with events */
+.ktColsMenu { width: 300px; max-height: 70vh; overflow: auto; }
+.ktColsTitle { padding: 8px 6px 4px; color: var(--kt-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; display: flex; justify-content: space-between; }
+.ktColsTitle small { text-transform: none; letter-spacing: 0; }
+.ktColsEvent { display: grid; grid-template-columns: 1fr 20px 20px; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; }
+.ktColsEvent:hover { background: var(--kt-panel); }
+.ktColsEvent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ktColsEvent small { color: var(--kt-muted); margin-left: 4px; }
+.ktColsEvent input { accent-color: var(--kt-accent); }
+.ktColsEmpty { padding: 4px 6px; color: var(--kt-muted); }
+.ktSrcMG { background: linear-gradient(90deg, var(--kt-meta) 50%, var(--kt-google) 50%); width: 22px; }

@@ -45,6 +45,7 @@ type MetaCreative = {
   id?: string;
   thumbnail_url?: string;
   image_url?: string;
+  image_hash?: string;
   video_id?: string;
   object_story_spec?: Record<string, unknown>;
   asset_feed_spec?: Record<string, unknown>;
@@ -134,7 +135,7 @@ export type MetaSyncSummary = {
 
 // thumbnail_url defaults to 64×64; ask Meta for a large one (falls back if rejected).
 const HIRES_AD_FIELDS =
-  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative.thumbnail_width(720).thumbnail_height(720){id,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec}";
+  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative.thumbnail_width(720).thumbnail_height(720){id,thumbnail_url,image_url,image_hash,video_id,object_story_spec,asset_feed_spec}";
 const ENRICHED_AD_FIELDS =
   "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec}";
 const BASIC_AD_FIELDS =
@@ -376,9 +377,63 @@ function inferAssetType(creative: MetaCreative | undefined): "image" | "video" |
   return "unknown";
 }
 
-/** Full-size source first: image, video cover, link picture; the thumbnail is the last resort. */
-function bestCreativeImage(creative: MetaCreative | undefined): string | undefined {
+type CreativeOriginals = { images: Map<string, string>; videos: Map<string, string> };
+const NO_ORIGINALS: CreativeOriginals = { images: new Map(), videos: new Map() };
+
+function creativeRefs(creative: MetaCreative | undefined): { hashes: string[]; videos: string[] } {
+  if (!creative) return { hashes: [], videos: [] };
+  const spec = (creative.object_story_spec ?? {}) as { link_data?: { image_hash?: string }; video_data?: { image_hash?: string; video_id?: string } };
+  const feed = (creative.asset_feed_spec ?? {}) as { images?: Array<{ hash?: string }>; videos?: Array<{ video_id?: string; thumbnail_hash?: string }> };
+  const hashes = [creative.image_hash, spec.link_data?.image_hash, spec.video_data?.image_hash,
+    ...(feed.images ?? []).map((image) => image.hash), ...(feed.videos ?? []).map((video) => video.thumbnail_hash)];
+  const videos = [creative.video_id, spec.video_data?.video_id, ...(feed.videos ?? []).map((video) => video.video_id)];
+  return { hashes: hashes.filter((x): x is string => !!x), videos: videos.filter((x): x is string => !!x) };
+}
+
+/**
+ * Original files behind creatives: /adimages gives the uploaded image by hash,
+ * video nodes give their largest thumbnail. Both are optional enrichments.
+ */
+async function loadCreativeOriginals(client: MetaClient, account: string, ads: MetaAd[], warnings: SyncWarning[]): Promise<CreativeOriginals> {
+  const out: CreativeOriginals = { images: new Map(), videos: new Map() };
+  const hashes = new Set<string>(), videos = new Set<string>();
+  for (const ad of ads) { const refs = creativeRefs(ad.creative); refs.hashes.forEach((h) => hashes.add(h)); refs.videos.forEach((v) => videos.add(v)); }
+  const hashList = Array.from(hashes), videoList = Array.from(videos);
+  try {
+    for (let i = 0; i < hashList.length; i += 50) {
+      const page = await client.get<{ data?: Array<{ hash?: string; url?: string }> }>(`${account}/adimages`, {
+        hashes: JSON.stringify(hashList.slice(i, i + 50)), fields: "hash,url", limit: "50"
+      });
+      for (const image of page.data ?? []) if (image.hash && image.url) out.images.set(image.hash, image.url);
+    }
+  } catch (error) {
+    warnings.push({ stage: "adimages", attemptedFields: "hash,url", error: errorMessage(error) });
+  }
+  try {
+    for (let i = 0; i < videoList.length; i += 50) {
+      const page = await client.get<Record<string, { picture?: string; thumbnails?: { data?: Array<{ uri?: string; width?: number; height?: number; is_preferred?: boolean }> } }>>("", {
+        ids: videoList.slice(i, i + 50).join(","), fields: "picture,thumbnails{uri,width,height,is_preferred}"
+      });
+      for (const [id, video] of Object.entries(page)) {
+        const thumbs = (video.thumbnails?.data ?? []).filter((t) => t.uri);
+        const best = thumbs.find((t) => t.is_preferred) ?? thumbs.sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0))[0];
+        const url = best?.uri ?? video.picture;
+        if (url) out.videos.set(id, url);
+      }
+    }
+  } catch (error) {
+    warnings.push({ stage: "video_thumbnails", attemptedFields: "picture,thumbnails", error: errorMessage(error) });
+  }
+  return out;
+}
+
+/** Full-size source first: original upload, video cover, link picture; the 64px thumbnail is the last resort. */
+function bestCreativeImage(creative: MetaCreative | undefined, originals: CreativeOriginals = NO_ORIGINALS): string | undefined {
   if (!creative) return undefined;
+  const refs = creativeRefs(creative);
+  const original = refs.hashes.map((hash) => originals.images.get(hash)).find(Boolean)
+    ?? refs.videos.map((id) => originals.videos.get(id)).find(Boolean);
+  if (original) return original;
   const spec = (creative.object_story_spec ?? {}) as {
     video_data?: { image_url?: string };
     link_data?: { picture?: string; image_url?: string };
@@ -703,6 +758,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           await saveAdSet(adSet, campaignId);
         }
 
+        let originals: CreativeOriginals = NO_ORIGINALS;
         const adMap = new Map<string, { adId: string; assetId: string }>();
         const assetByName = new Map<string, string>();
         const previews = new Map<string, string>();
@@ -740,7 +796,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             .returning({ id: ads.id });
           if (!savedAd) throw new Error(`Failed to save Meta ad ${ad.id}`);
 
-          const thumbnail = bestCreativeImage(ad.creative);
+          const thumbnail = bestCreativeImage(ad.creative, originals);
           const [asset] = await db
             .insert(mediaAssets)
             .values({
@@ -787,6 +843,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           fetchCache, client, `${account}/ads`, { limit: "500" },
           [HIRES_AD_FIELDS, ENRICHED_AD_FIELDS, BASIC_AD_FIELDS, MINIMAL_AD_FIELDS], "ads", warnings
         );
+        originals = await loadCreativeOriginals(client, account, adList, warnings);
         for (const ad of adList) {
           const campaignId = campaignMap.get(ad.campaign_id);
           const adSetId = adSetMap.get(ad.adset_id);
@@ -890,15 +947,30 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             { limit: "500", filtering: JSON.stringify([{ field: "effective_status", operator: "IN", value: ["ARCHIVED"] }]) },
             [HIRES_AD_FIELDS, ENRICHED_AD_FIELDS], "archived_ads", warnings
           );
-          for (const ad of archived) {
+          const missing = archived.filter((ad) => {
             const assetId = assetByName.get(normalizeCreativeName(ad.name));
-            const url = bestCreativeImage(ad.creative);
+            return assetId && !previews.has(assetId);
+          });
+          const archivedOriginals = await loadCreativeOriginals(client, account, missing, warnings);
+          for (const ad of missing) {
+            const assetId = assetByName.get(normalizeCreativeName(ad.name));
+            const url = bestCreativeImage(ad.creative, archivedOriginals);
             if (!assetId || !url || previews.has(assetId)) continue;
             previews.set(assetId, url);
             await db.update(mediaAssets).set({ thumbnailUrl: url, updatedAt: now }).where(eq(mediaAssets.id, assetId));
           }
         } catch (error) {
           warnings.push({ stage: "archived_ads", attemptedFields: "creative", error: errorMessage(error) });
+        }
+        // Names of custom conversions, so reports can show "Читач статті" instead of an id.
+        const customConversions: Record<string, string> = {};
+        try {
+          const list = await collectWithFieldFallback<{ id: string; name?: string }>(
+            fetchCache, client, `${account}/customconversions`, { limit: "500" }, ["id,name,custom_event_type"], "customconversions", warnings
+          );
+          for (const item of list) if (item.id && item.name) customConversions[item.id] = item.name;
+        } catch (error) {
+          warnings.push({ stage: "customconversions", attemptedFields: "id,name", error: errorMessage(error) });
         }
         const archivedPreviews = await archiveCreativeImages(
           pool, pair.workspaceId, Array.from(previews, ([assetId, url]) => ({ assetId, url }))
@@ -942,6 +1014,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               adsReceived,
               staleRemoved: removed.length,
               previews: archivedPreviews,
+              customConversions,
               unclassified: unclassifiedList,
               warnings
             }
