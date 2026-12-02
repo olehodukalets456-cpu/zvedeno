@@ -10,9 +10,10 @@ export const LOOQME_HISTORY_START = "2026-11-01";
 
 export const LOOQME_PROJECTS = [
   { key: "looqme-hub", name: "LOOQME Hub", slug: "looqme-hub", resultMetric: "action.lead" },
-  { key: "getbuzz", name: "GetBuzz", slug: "getbuzz", resultMetric: "action.complete_registration" },
-  { key: "reports", name: "Reports", slug: "reports", resultMetric: "action.lead" },
-  { key: "think", name: "THINK", slug: "think", resultMetric: "action.instagram_profile_follow" }
+  { key: "getbuzz", name: "GetBuzz", slug: "looqme-getbuzz", resultMetric: "action.complete_registration" },
+  { key: "reports", name: "Reports", slug: "looqme-reports", resultMetric: "action.lead" },
+  // Meta follow counts require their own verified metric mapping; never label link clicks as follows.
+  { key: "think", name: "THINK", slug: "looqme-think", resultMetric: "action.link_click" }
 ] as const;
 
 export type LooqmeDirection = (typeof LOOQME_PROJECTS)[number]["key"];
