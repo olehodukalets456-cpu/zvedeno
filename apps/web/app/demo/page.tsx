@@ -180,7 +180,8 @@ export default function ZvedenoDemoPage(){
     if(sort==="ctr")return b.clicks/(b.impressions||1)-a.clicks/(a.impressions||1);
     if(sort==="cpc")return b.spend/(b.clicks||1)-a.spend/(a.clicks||1);
     if(sort==="cpa")return b.spend/(b.conversions||1)-a.spend/(a.conversions||1);
-    const comparable = (r:Grouped) => sort==="conversions"?r.conversions:sort==="views"?r.views:sort==="impressions"?r.impressions:sort==="clicks"?r.clicks:r.spend;\n    return comparable(b)-comparable(a);
+    const comparable = (r:Grouped) => sort==="conversions"?r.conversions:sort==="views"?r.views:sort==="impressions"?r.impressions:sort==="clicks"?r.clicks:r.spend;
+    return comparable(b)-comparable(a);
   }),[grouped,sort]);
   const total=useMemo(()=>aggregate(data,"source","month").reduce<Grouped>((a,b)=>({...a,spend:a.spend+b.spend,impressions:a.impressions+b.impressions,clicks:a.clicks+b.clicks,conversions:a.conversions+b.conversions,hasConversions:a.hasConversions||b.hasConversions,views:a.views+b.views,hasViews:a.hasViews||b.hasViews,count:a.count+b.count}),{key:"total",label:"Загалом",second:"",spend:0,impressions:0,clicks:0,conversions:0,hasConversions:false,views:0,hasViews:false,count:0}),[data]);
   const mixedSources=validSource==="all"&&new Set(data.map(r=>r.source)).size>1;
