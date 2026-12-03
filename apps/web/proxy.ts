@@ -130,6 +130,8 @@ export default async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     "/dashboard/:path*",
+    "/dashboards",
+    "/dashboards/:path*",
     "/projects/:path*",
     "/setup/:path*",
     "/users/:path*",

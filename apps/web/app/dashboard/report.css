@@ -233,3 +233,41 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ovHit { fill: transparent; }
 .ovBar:hover .ovHit { fill: rgba(255,255,255,.04); }
 .ovBar:hover path { filter: brightness(1.15); }
+
+/* report ↔ dashboards switch in the top bar */
+.ktTopNavMain { margin-left: 8px; gap: 4px; }
+.ktTopNavMain a { padding: 4px 10px; border-radius: 4px; font-weight: 600; font-size: 13px; }
+.ktTopNavMain a.isActive { background: var(--kt-accent-bg); color: var(--kt-accent); }
+.ktTopNavMain + .ktTopNav { margin-left: auto; }
+
+/* results: what they consist of */
+.ktTable td.ktResult { line-height: 1.15; }
+.ktResType { display: block; color: var(--kt-accent); font-size: 10px; font-weight: 600; opacity: .85; }
+.ktTable td.ktMixed .ktResType { color: var(--kt-text); font-size: 11px; }
+.ktThSub { display: block; color: var(--kt-accent); font-size: 10px; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.ktTable thead th { vertical-align: middle; }
+
+/* dashboards section */
+.dbHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 14px; background: var(--kt-panel); border-bottom: 1px solid var(--kt-line); }
+.dbHead h1 { margin: 0; font-size: 18px; color: #fff; }
+.dbBack { color: var(--kt-muted) !important; font-size: 12px; }
+.dbBack:hover { color: var(--kt-text) !important; }
+.dbMeta { color: var(--kt-muted); font-size: 12px; }
+.dbPeriod { display: flex; gap: 6px; align-items: center; margin: 0 0 0 auto; }
+.dbPeriod select, .dbPeriod input { height: 28px; background: var(--kt-bg); color: var(--kt-text); border: 1px solid var(--kt-line-2); border-radius: 4px; padding: 0 8px; font-size: 12px; }
+.dbPeriod input[type=date] { width: 128px; color-scheme: dark; }
+.dbGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.dbCard { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 12px 14px; background: var(--kt-panel-2); border: 1px solid var(--kt-line-2); border-radius: 6px; }
+.dbCard:hover { border-color: var(--kt-accent); }
+.dbCardMain { display: flex; flex-direction: column; gap: 4px; }
+.dbCardMain strong { color: #fff; font-size: 14px; }
+.dbCardMain span { color: var(--kt-muted); font-size: 12px; }
+.dbCard form { margin: 0; }
+.dbDelete { background: none; border: 0; padding: 0; color: var(--kt-muted); font-size: 11px; cursor: pointer; }
+.dbDelete:hover { color: #e5675a; }
+.dbEmpty { color: var(--kt-muted); font-size: 12px; padding: 8px 0; }
+.dbForm { align-items: flex-start; }
+.dbForm input[name=name] { height: 30px; min-width: 260px; background: var(--kt-bg); color: var(--kt-text); border: 1px solid var(--kt-line-2); border-radius: 4px; padding: 0 8px; }
+.dbForm fieldset { flex-wrap: wrap; }
+.dbEvents { flex-basis: 100%; max-width: 900px; }
+.dbForm .ktBtnAccent { margin-left: 0; height: 32px; }

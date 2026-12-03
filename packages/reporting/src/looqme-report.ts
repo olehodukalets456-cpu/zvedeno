@@ -45,6 +45,8 @@ export type Fact = {
   clicks: number;
   results: number | null;
   resultType: string;
+  /** Which events make up `results` (event id → count), e.g. { lead: 3, registration: 2 }. */
+  resultParts?: Record<string, number>;
   views3s: number | null;
   thruplays: number | null;
   /** Every conversion event of this row, keyed by event id (see EVENTS). */
@@ -294,6 +296,28 @@ const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; m
 export type DirectionResult = { label: string; ids: string[]; perRow?: boolean };
 
 /** Result count of one row under a direction's definition. */
+/** Result of one row split by the event that produced it. */
+export function rowResultParts(result: DirectionResult, events: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (result.perRow) {
+    const id = result.ids.find((candidate) => (events[candidate] ?? 0) > 0);
+    if (id) out[id] = events[id]!;
+    return out;
+  }
+  for (const id of result.ids) if (events[id]) out[id] = events[id]!;
+  return out;
+}
+
+/** Short names for result chips in table cells. */
+const SHORT_EVENT: Record<string, string> = {
+  lead: "Ліди", registration: "Реєстрації", trial: "Тріали", yt_subscribers: "Підп. YT", ig_follows: "Підп. IG",
+  ig_profile_visit: "Відв. профілю", readers: "Читачі", view_content: "Перегляди", landing: "Лендинг", subscribe: "Підписки",
+  contact: "Контакти", purchase: "Покупки", messaging: "Діалоги", yt_followon: "Перегл. YT"
+};
+export function shortEventLabel(id: string): string {
+  return SHORT_EVENT[id] ?? eventLabel(id);
+}
+
 export function rowResult(result: DirectionResult, events: Record<string, number>): number {
   if (result.perRow) {
     const id = result.ids.find((candidate) => (events[candidate] ?? 0) > 0);
@@ -402,6 +426,7 @@ export type Node = {
   clicks: number;
   results: number;
   resultTypes: Map<string, number>;
+  resultParts: Map<string, number>;
   views3s: number;
   videoImpressions: number;
   thruplays: number;
@@ -415,7 +440,7 @@ function emptyNode(id: string, label: string, depth: number, dim: Dim | null): N
   return {
     id, label, depth, dim, image: null, sources: new Set(), count: 0,
     spendUah: 0, unconverted: new Map(), spendOriginal: new Map(),
-    impressions: 0, clicks: 0, results: 0, resultTypes: new Map(),
+    impressions: 0, clicks: 0, results: 0, resultTypes: new Map(), resultParts: new Map(),
     views3s: 0, videoImpressions: 0, thruplays: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
   };
 }
@@ -431,6 +456,7 @@ function add(node: Node, fact: Fact): void {
   if (fact.results !== null) {
     node.results += fact.results;
     node.resultTypes.set(fact.resultType, (node.resultTypes.get(fact.resultType) ?? 0) + fact.results);
+    for (const [id, value] of Object.entries(fact.resultParts ?? {})) node.resultParts.set(id, (node.resultParts.get(id) ?? 0) + value);
   }
   if (fact.views3s !== null) { node.views3s += fact.views3s; node.videoImpressions += fact.impressions; }
   if (fact.thruplays !== null) node.thruplays += fact.thruplays;
@@ -602,4 +628,11 @@ export function dateRange(from: string, to: string): string[] {
   const out: string[] = [];
   for (let day = from; day <= to && out.length < 400; day = shiftDate(day, 1)) out.push(day);
   return out;
+}
+
+/** "Ліди 3 · Реєстрації 2" — what the results of a node consist of. */
+export function resultPartsLabel(node: Node): string {
+  const parts = Array.from(node.resultParts.entries()).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  if (parts.length === 1) return shortEventLabel(parts[0]![0]);
+  return parts.map(([id, v]) => shortEventLabel(id) + " " + (Number.isInteger(v) ? NF0.format(v) : NF2.format(v))).join(" · ");
 }

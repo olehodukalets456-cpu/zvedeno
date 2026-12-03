@@ -52,3 +52,11 @@ export async function deleteReportView(pool: Pool, workspaceId: string, id: stri
   await ensureReportViewsTable(pool);
   await pool.query("DELETE FROM report_views WHERE workspace_id = $1 AND id = $2", [workspaceId, id]);
 }
+
+export async function getReportView(pool: Pool, workspaceId: string, id: string): Promise<ReportView | null> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return null;
+  await ensureReportViewsTable(pool);
+  const result = await pool.query<ReportView>(
+    "SELECT id, name, query FROM report_views WHERE workspace_id = $1 AND id = $2", [workspaceId, id]);
+  return result.rows[0] ?? null;
+}

@@ -5,7 +5,7 @@ import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
   dateRange, directionResult, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
-  matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, shiftDate,
+  matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
 } from "@zvedeno/reporting/looqme-report";
@@ -14,8 +14,7 @@ import { loadUahRates } from "../../../lib/fx";
 import { SignOutButton } from "../../components/sign-out-button";
 import { DirectionSwitcher } from "../../dashboard/direction-switcher";
 import { AutoSubmitForm, FilterAdd, TreeController } from "../../dashboard/report-client";
-import { Overview, type DayPoint, type Kpi } from "../../dashboard/overview";
-import { listReportViews, type ReportView } from "../../../lib/report-views";
+import { Overview, type BarPoint, type Kpi } from "../../dashboard/overview";
 import "../../dashboard/report.css";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +22,9 @@ export const dynamic = "force-dynamic";
 type Query = Record<string, string | string[] | undefined>;
 /** View-only link mode: no login, fixed workspace and directions, no admin actions. */
 export type ShareContext = { token: string; workspaceId: string; label: string; projectSlugs: string[] };
-type Props = { projectId?: string; unified?: boolean; query: Query; share?: ShareContext };
+/** A saved custom dashboard (separate "Дашборди" section): KPI cards, charts and a compact table. */
+export type DashboardContext = { id: string; name: string; query: string; canEdit: boolean };
+type Props = { projectId?: string; unified?: boolean; query: Query; share?: ShareContext; dashboard?: DashboardContext };
 
 const ORDER = ["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"] as const;
 const SLUGS = new Set<string>(ORDER);
@@ -33,8 +34,7 @@ const GROUP_PARAMS = ["group1", "group2", "group3", "group4"] as const;
 // "account" is not offered: LOOQME has exactly one Meta and one Google account.
 const GROUPABLE: Dim[] = ["campaign", "adGroup", "creative", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"];
 
-const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean; overview?: boolean }> = [
-  { id: "overview", label: "Огляд", dims: ["project"], overview: true },
+const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean }> = [
   { id: "campaigns", label: "Кампанії", dims: ["campaign"] },
   { id: "adgroups", label: "Групи", dims: ["adGroup"] },
   { id: "creatives", label: "Креативи", dims: ["creative"] },
@@ -47,7 +47,7 @@ const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean;
   { id: "video", label: "Відео", dims: ["creative"], video: true }
 ];
 const LEGACY_REPORT: Record<string, string> = {
-  campaign: "campaigns", adgroup: "adgroups", creative: "creatives", day: "days", month: "months"
+  overview: "campaigns", campaign: "campaigns", adgroup: "adgroups", creative: "creatives", day: "days", month: "months"
 };
 
 function all(value: string | string[] | undefined): string[] {
@@ -99,6 +99,13 @@ function MetricCells({ node, columns }: { node: Node; columns: ColumnKey[] }) {
       : key === "spend" && node.spendOriginal.size ? Array.from(node.spendOriginal).map(([c, v]) => v.toFixed(2) + " " + c).join(" + ")
       : undefined;
     const zero = key.startsWith("ev:") && metricValue(node, key) === 0;
+    if (key === "results") {
+      const parts = resultPartsLabel(node);
+      return <td key={key} className={"ktNum ktResult" + (mixed ? " ktMixed" : "")} title={title}>
+        {!mixed && formatMetric(node, key)}{parts && <small className="ktResType">{parts}</small>}
+        {mixed && !parts && "—"}
+      </td>;
+    }
     return <td key={key} className={"ktNum" + (mixed ? " ktMixed" : "") + (zero ? " ktZero" : "")} title={title}>{formatMetric(node, key)}</td>;
   })}</>;
 }
@@ -126,7 +133,8 @@ function TreeRows({ node, columns, sort, order, explicitSort }:
   return out;
 }
 
-export async function LooqmeAnalytics({ projectId, unified = false, query, share }: Props) {
+export async function LooqmeAnalytics({ projectId, unified = false, query, share, dashboard }: Props) {
+  if (dashboard) unified = true;
   let user: CurrentWorkspaceUser | null = null;
   let workspaceId: string;
   if (share) {
@@ -166,18 +174,16 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const isDim = (x: string): x is Dim => (GROUPABLE as string[]).includes(x);
     const customDims = [...GROUP_PARAMS.map((name) => single(query[name])), single(query.addGroup)]
       .filter(isDim).filter((x, i, arr) => arr.indexOf(x) === i).slice(0, MAX_GROUPS);
-    // Overview of one direction is most useful by campaign; of several — by direction.
-    const presetDims: Dim[] = report.overview && selected.length === 1 ? ["campaign"] : [...report.dims];
-    const dims: Dim[] = customDims.length ? customDims : presetDims;
+    const dims: Dim[] = customDims.length ? customDims : dashboard ? ["date"] : [...report.dims];
     const filters = all(query.f).map(parseFilter).filter((f): f is NonNullable<typeof f> => f !== null).slice(0, 12);
     const view: "flat" | "tree" = single(query.view) === "tree" ? "tree" : "flat";
     const googleOnly = dims.some((d) => GOOGLE_ONLY.includes(d));
     const requestedSource = single(query.source);
     const source = googleOnly ? "google" : requestedSource === "meta" || requestedSource === "google" ? requestedSource : "all";
     const period = resolvePeriod(single(query.range) || "last7", kyivDate(), single(query.from), single(query.to));
-    // Overview compares with the previous period of the same length.
+    // Dashboards compare with the previous period of the same length.
     const periodDays = dateRange(period.from, period.to);
-    const queryFrom = report.overview ? shiftDate(period.from, -periodDays.length) : period.from;
+    const queryFrom = dashboard ? shiftDate(period.from, -periodDays.length) : period.from;
     const chosen = all(query.cols).filter((c) => METRICS.some((m) => m.key === c) || isEventColumn(c)) as ColumnKey[];
     // THINK is judged by new subscribers on each platform and their price.
     const THINK_COLUMNS: ColumnKey[] = ["spend", "impressions", "clicks", "ctr", "cpm",
@@ -310,6 +316,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         return {
           ...r, spendUah: rate === null ? null : r.spend * rate,
           results: result ? rowResult(result, r.events) : null,
+          resultParts: result ? rowResultParts(result, r.events) : {},
           resultType: result?.label ?? "—"
         };
       })
@@ -329,8 +336,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const COST_LABELS: Record<string, string> = { ig_follows: "Ціна підписника IG", yt_subscribers: "Ціна підписника YT", ig_profile_visit: "Ціна відвідування" };
     const columnLabel = (key: ColumnKey) => key.startsWith("ev:") ? eventLabel(key.slice(3), customNames)
       : key.startsWith("ce:") ? COST_LABELS[key.slice(3)] ?? "Ціна: " + eventLabel(key.slice(3), customNames)
-      : key === "results" && resultLabel ? resultLabel
-      : key === "cpa" && resultLabel ? "Ціна результату"
+      : key === "cpa" ? "Ціна результату"
       : METRICS.find((m) => m.key === key)!.label;
     const columnHint = (key: ColumnKey) => key.startsWith("ev:") ? "Кількість подій"
       : key.startsWith("ce:") ? "Витрати платформи, яка дає цю подію (Meta для Instagram, Google для YouTube) / кількість подій"
@@ -342,7 +348,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const googleError = status?.last_error && !googleUnassigned ? status.last_error : status?.last_error?.split("Нерозподілені кампанії:")[0]?.replace(/;\s*$/, "").trim();
 
     const canManage = !!user && canManageWorkspace(user);
-    const base = share ? "/s/" + share.token : unified ? "/dashboard" : "/projects/" + selected[0]!.id + "/analytics";
+    const base = share ? "/s/" + share.token : dashboard ? "/dashboards/" + dashboard.id : unified ? "/dashboard" : "/projects/" + selected[0]!.id + "/analytics";
     const formKey = JSON.stringify(query);
     const notice = single(query.metaSynced)
       ? "Meta: " + (single(query.metaSynced) === "ok" ? "оновлено, рядків " + (single(query.metaRows) || "0") : single(query.metaSynced) === "partial" ? "оновлено частково" : "помилка оновлення")
@@ -370,15 +376,15 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const arrow = (active: boolean) => active ? (order === "asc" ? " ▲" : " ▼") : "";
     const definitions = selected.map((p) => [p.name, resultBySlug.get(p.slug)?.label ?? "—"] as const);
 
-    // ── Overview: KPI per direction vs the previous period, daily charts ──
+    // ── Dashboard: KPI per direction vs the previous period + charts by the first grouping ──
     let overview: ReactNode = null;
-    if (report.overview) {
+    if (dashboard) {
       const byProject = pivot(facts, ["project"]), prevByProject = pivot(prevFacts, ["project"]);
       const find = (root: Node, name: string) => Array.from(root.children.values()).find((n) => n.label === name);
       const kpis: Kpi[] = selected.map((p) => {
         const cur = find(byProject, p.name), prev = find(prevByProject, p.name);
         return {
-          name: p.name, resultLabel: resultBySlug.get(p.slug)?.label ?? "—",
+          name: p.name, resultLabel: resultBySlug.get(p.slug)?.label ?? "—", parts: cur ? resultPartsLabel(cur) : "",
           spend: cur?.spendUah ?? 0, results: cur ? metricValue(cur, "results") : 0,
           impressions: cur?.impressions ?? 0, clicks: cur?.clicks ?? 0,
           prev: {
@@ -387,22 +393,26 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           }
         };
       });
-      const byDay = pivot(facts, ["date"]);
-      const dayNodes = new Map(Array.from(byDay.children.values()).map((n) => [n.label, n]));
-      const days: DayPoint[] = periodDays.map((date) => {
-        const node = dayNodes.get(date);
-        return { date, spend: node?.spendUah ?? 0, results: node ? metricValue(node, "results") : 0 };
-      });
-      overview = <Overview kpis={kpis} days={days} resultsComparable={resultLabel !== null} resultLabel={resultLabel ?? ""} />;
+      const first = dims[0]!;
+      const byFirst = pivot(facts, [first]);
+      const nodes = Array.from(byFirst.children.values());
+      const ordered: Array<{ key: string; label: string; node: Node | undefined }> = first === "date"
+        ? periodDays.map((date) => ({ key: date, label: date.slice(8, 10) + "." + date.slice(5, 7), node: nodes.find((n) => n.label === date) }))
+        : first === "month" || first === "weekday"
+          ? nodes.sort((a, b) => a.label.localeCompare(b.label)).map((n) => ({ key: n.label, label: n.label, node: n }))
+          : nodes.sort((a, b) => b.spendUah - a.spendUah).slice(0, 12).map((n) => ({ key: n.label, label: n.label, node: n }));
+      const eventCols = columns.filter((c) => c.startsWith("ev:"));
+      const points: BarPoint[] = ordered.map(({ key, label, node }) => ({
+        key, label,
+        spend: node?.spendUah ?? 0,
+        results: node ? metricValue(node, "results") : 0,
+        extra: Object.fromEntries(eventCols.map((c) => [c, node ? metricValue(node, c) ?? 0 : 0]))
+      }));
+      overview = <Overview kpis={kpis} points={points} by={DIM_LABELS[first]}
+        resultsComparable={resultLabel !== null} resultLabel={resultLabel ?? ""}
+        extra={eventCols.map((c) => ({ key: c, label: eventLabel(c.slice(3), customNames) }))} />;
     }
 
-    // ── Saved custom dashboards (named report configurations) ──
-    const views: ReportView[] = share ? [] : await listReportViews(pool, workspaceId).catch((error) => {
-      console.error("Saved dashboards unavailable", error instanceof Error ? error.message : "unknown");
-      return [];
-    });
-    const activeView = single(query.v);
-    const currentQuery = new URLSearchParams(Object.entries(query).flatMap(([key, value]) => all(value).map((item) => [key, item] as [string, string]))).toString();
     const canEdit = !!user && user.role !== "viewer";
     const swapGroups = (a: number, b: number) => hrefWith(base, query, groupPatch(dims.map((x, j) => j === a ? dims[b]! : j === b ? dims[a]! : x)));
 
@@ -421,6 +431,10 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         <header className="ktTop">
           <Link className="ktBrand" href="/dashboard">Zvedeno</Link>
           <span className="ktTopTitle">LOOQME · Traffic</span>
+          <nav className="ktTopNav ktTopNavMain">
+            <Link className={dashboard ? "" : "isActive"} href="/dashboard">Звіт</Link>
+            <Link className={dashboard ? "isActive" : ""} href="/dashboards">Дашборди</Link>
+          </nav>
           <nav className="ktTopNav">
             <Link href="/setup">Підключення</Link>
             {canManage && <Link href="/users">Користувачі</Link>}
@@ -429,33 +443,32 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           <span className="ktUser">{user?.name || user?.email}<small>{user?.role}</small></span>
           <SignOutButton className="ktLinkButton" />
         </header>
-        <Suspense fallback={<div className="ktBar">Напрями</div>}>
+        {!dashboard && <Suspense fallback={<div className="ktBar">Напрями</div>}>
           <DirectionSwitcher options={available.map((p) => ({ slug: p.slug, name: p.name }))} selected={selectedSlugs} />
-        </Suspense>
+        </Suspense>}
       </>}
 
+      {dashboard && <div className="dbHead">
+        <Link className="dbBack" href="/dashboards">← Усі дашборди</Link>
+        <h1>{dashboard.name}</h1>
+        <span className="dbMeta">{selected.map((p) => p.name).join(" + ")} · розбивка: {DIM_LABELS[dims[0]!]}</span>
+        <AutoSubmitForm key={formKey} className="dbPeriod">
+          <select name="range" defaultValue={period.preset} aria-label="Період">
+            {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
+          <input type="date" name="from" defaultValue={period.from} aria-label="Від" />
+          <span className="ktDash">—</span>
+          <input type="date" name="to" defaultValue={period.to} aria-label="До" />
+        </AutoSubmitForm>
+        <Link className="ktBtn" href={"/dashboard?" + dashboard.query}>Відкрити у звіті</Link>
+      </div>}
+
+      {!dashboard && <>
+
       <nav className="ktTabs" aria-label="Звіти">
-        {REPORTS.map((tab) => <Link key={tab.id} className={"ktTab" + (!activeView && tab.id === report.id && (tab.overview || dims.join() === tab.dims.join()) ? " isActive" : "") + (tab.overview ? " ktTabOverview" : "")}
-          href={hrefWith(base, query, { report: tab.id, ...groupPatch([]), view: null, v: null, f: null, ...(tab.google ? { source: "google" } : report.google ? { source: null } : {}),
+        {REPORTS.map((tab) => <Link key={tab.id} className={"ktTab" + (tab.id === report.id && dims.join() === tab.dims.join() ? " isActive" : "")}
+          href={hrefWith(base, query, { report: tab.id, ...groupPatch([]), view: null, f: null, ...(tab.google ? { source: "google" } : report.google ? { source: null } : {}),
             ...(tab.video || report.video ? { cols: null } : {}) })}>{tab.label}</Link>)}
-        {!share && (views.length > 0 || canEdit) && <span className="ktTabsSep">Мої дашборди</span>}
-        {views.map((item) => <span key={item.id} className={"ktTab ktViewTab" + (activeView === item.id ? " isActive" : "")}>
-          <Link href={base + "?" + item.query + (item.query ? "&" : "") + "v=" + item.id}>★ {item.name}</Link>
-          {canEdit && <form action="/api/dashboard/views" method="post" className="ktViewDelete">
-            <input type="hidden" name="action" value="delete" />
-            <input type="hidden" name="id" value={item.id} />
-            <input type="hidden" name="query" value={currentQuery} />
-            <button type="submit" title={"Видалити дашборд «" + item.name + "»"}>×</button>
-          </form>}
-        </span>)}
-        {canEdit && <details className="ktPop ktSaveView">
-          <summary title="Зберегти поточні напрями, період, групування, фільтри й колонки як окремий дашборд">＋ Зберегти</summary>
-          <form action="/api/dashboard/views" method="post" className="ktPopMenu ktFilterForm">
-            <input type="hidden" name="query" value={currentQuery} />
-            <input name="name" placeholder="Назва, напр. Reports · кампанії × креативи" maxLength={60} required autoComplete="off" />
-            <button type="submit" className="ktBtn ktBtnAccent">Зберегти дашборд</button>
-          </form>
-        </details>}
         <span className="ktTabsSpacer" />
         {canManage && <form action="/api/dashboard/sync-meta" method="post">
           <input type="hidden" name="projects" value={selectedSlugs.join(",")} />
@@ -550,6 +563,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         <FilterAdd fields={FILTER_FIELDS.filter((f) => f !== "project" || selected.length > 1).map((f) => ({ id: f, label: DIM_LABELS[f] }))} ops={FILTER_OPS} />
         {filters.length > 1 && <Link className="ktClear" href={hrefWith(base, query, { f: null, v: null })}>Скинути всі</Link>}
       </div>
+      </>}
 
       <div className="ktBar">
         <span>{selected.map((p) => p.name).join(" + ")}</span>
@@ -565,7 +579,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
       </div>
       {notice && !share && <div className="ktNotice">{notice}</div>}
       {fx.missing && <div className="ktNotice ktWarn">Курс НБУ недоступний — частина витрат показана в оригінальній валюті, CPC/CPM/CPA для них не рахуються.</div>}
-      {!share && (metaUnassigned.length > 0 || googleUnassigned) && <div className="ktNotice ktWarn">
+      {!share && !dashboard && (metaUnassigned.length > 0 || googleUnassigned) && <div className="ktNotice ktWarn">
         Кампанії без напряму (не входять у жоден звіт — перейменуй, щоб назва містила GETBUZZ / HUB / REPORT / THINK):
         {metaUnassigned.length > 0 && <> Meta — {metaUnassigned.slice(0, 6).map((c) => c.campaign + " (" + c.spend.toFixed(2) + " $)").join(", ")}{metaUnassigned.length > 6 ? " …" : ""}.</>}
         {googleUnassigned && <> Google — {googleUnassigned}</>}
@@ -588,6 +602,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
                 const active = explicitSort && sort === key;
                 return <th key={key} className="ktNum" title={columnHint(key)}>
                   <Link href={sortLink(key, active)}>{columnLabel(key)}{arrow(active)}</Link>
+                  {key === "results" && <small className="ktThSub">{resultLabel ?? "різні за напрямами"}</small>}
                 </th>;
               })}
             </tr>

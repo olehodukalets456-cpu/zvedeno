@@ -157,3 +157,15 @@ test("filters: field/operator/value like Keitaro", () => {
   assert.equal(R.filterToParam(parse("format:eq:YouTube Shorts")), "format:eq:YouTube Shorts");
   assert.deepEqual(R.dateRange("2026-11-29", "2026-12-02"), ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]);
 });
+
+test("results show what they consist of", () => {
+  const hub = { label: "Ліди / Реєстрації", ids: ["lead", "registration"], perRow: true };
+  assert.deepEqual(R.rowResultParts(hub, { lead: 2, registration: 2 }), { lead: 2 });
+  assert.deepEqual(R.rowResultParts(hub, { registration: 3 }), { registration: 3 });
+  const think = { label: "Підписники", ids: ["ig_follows", "yt_subscribers"] };
+  assert.deepEqual(R.rowResultParts(think, { yt_subscribers: 2 }), { yt_subscribers: 2 });
+  const f = (parts, results) => ({ ...base, results, resultType: "Ліди / Реєстрації", resultParts: parts });
+  const node = R.pivot([f({ lead: 3 }, 3), f({ registration: 2 }, 2)], []);
+  assert.equal(R.resultPartsLabel(node), "Ліди 3 · Реєстрації 2");
+  assert.equal(R.resultPartsLabel(R.pivot([f({ lead: 3 }, 3)], [])), "Ліди");
+});
