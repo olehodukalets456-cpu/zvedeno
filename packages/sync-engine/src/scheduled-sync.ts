@@ -18,6 +18,15 @@ export type ScheduledSyncSummary = {
   metaInsights: number;
   sheetRows: number;
   errors: number;
+  /** Due projects not reached before the deadline; call again to continue. */
+  remaining: number;
+};
+
+export type ScheduledSyncOptions = {
+  now?: Date;
+  /** Epoch ms after which no new project sync is started. */
+  deadline?: number | undefined;
+  lookbackDays?: number | undefined;
 };
 
 /**
@@ -25,7 +34,8 @@ export type ScheduledSyncSummary = {
  * Account-level lastSuccessfulSyncAt is NOT a reliable freshness marker for
  * those projects. Use each project's last successful Meta sync run instead.
  */
-export async function runScheduledSyncCycle(now = new Date()): Promise<ScheduledSyncSummary> {
+export async function runScheduledSyncCycle(options: ScheduledSyncOptions = {}): Promise<ScheduledSyncSummary> {
+  const now = options.now ?? new Date();
   const { db, pool } = createDatabase();
   let rows: Array<{ projectId: string; slug: string; externalAccountId: string; config: Record<string, unknown> }> = [];
   let lastRuns: Array<{ projectId: string | null; lastSync: Date | string | null }> = [];
@@ -98,16 +108,23 @@ export async function runScheduledSyncCycle(now = new Date()): Promise<Scheduled
     dueProjects: dueProjectIds.length,
     metaInsights: 0,
     sheetRows: 0,
-    errors: 0
+    errors: 0,
+    remaining: 0
   };
 
   if (dueProjectIds.length) {
     // One call: projects that share an ad account reuse a single set of Meta API responses.
-    const meta = await syncMetaData({ projectIds: dueProjectIds });
+    const meta = await syncMetaData({
+      projectIds: dueProjectIds,
+      lookbackDays: options.lookbackDays,
+      deadline: options.deadline
+    });
     summary.metaInsights += meta.insights;
     summary.errors += meta.errors;
+    summary.remaining = meta.skipped ?? 0;
   }
   for (const projectId of dueProjectIds) {
+    if (options.deadline && Date.now() > options.deadline) break;
     const sheets = await syncGoogleReports({ projectId });
     summary.sheetRows += sheets.appended + sheets.updated;
     summary.errors += sheets.errors;

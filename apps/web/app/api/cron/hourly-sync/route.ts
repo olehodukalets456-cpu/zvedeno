@@ -37,23 +37,52 @@ function isAuthorized(request: NextRequest): boolean {
   return request.headers.get("authorization") === `Bearer ${secret}`;
 }
 
+type Stage = "meta" | "google" | "all";
+
+/** Kyiv hour, so the once-a-day deep refresh lands at night local time. */
+function kyivHour(): number {
+  return Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", hour12: false }).format(new Date()));
+}
+
 async function run(request: NextRequest) {
   if (!isAuthorized(request)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
+  // One function call has 300 s. Meta for every direction over 28 days plus
+  // Google did not fit, so the caller runs stages separately and repeats the
+  // Meta stage while "remaining" > 0. No new project starts after ~200 s.
+  const params = request.nextUrl.searchParams;
+  const stageParam = params.get("stage");
+  const stage: Stage = stageParam === "meta" || stageParam === "google" ? stageParam : "all";
+  const deadline = Date.now() + 200_000;
+  // Recent days are what change hourly (7-day click attribution); once a day
+  // (04:00 Kyiv) the full configured window is refreshed.
+  const requested = Number(params.get("lookback"));
+  const lookbackDays = Number.isFinite(requested) && requested >= 1
+    ? Math.min(90, Math.floor(requested))
+    : kyivHour() === 4 ? undefined : 7;
+
   try {
-    const accountRefresh = await refreshMetaAdAccounts();
-    const summary = await runScheduledSyncCycle();
-    const googleAds = await syncGoogleAdsEverywhere();
-    const errors = summary.errors + accountRefresh.errors + googleAds.errors;
+    let errors = 0;
+    const body: Record<string, unknown> = { stage, lookbackDays: lookbackDays ?? "default" };
+
+    if (stage !== "google") {
+      const accountRefresh = await refreshMetaAdAccounts();
+      const summary = await runScheduledSyncCycle({ deadline, lookbackDays });
+      errors += summary.errors + accountRefresh.errors;
+      Object.assign(body, { accountRefresh, ...summary });
+    }
+    if (stage !== "meta") {
+      const googleAds = await syncGoogleAdsEverywhere();
+      errors += googleAds.errors;
+      body.googleAds = googleAds;
+    }
 
     return NextResponse.json({
       ok: errors === 0,
       ranAt: new Date().toISOString(),
-      accountRefresh,
-      googleAds,
-      ...summary,
+      ...body,
       errors
     }, { status: errors === 0 ? 200 : 207 });
   } catch (error) {

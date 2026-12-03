@@ -103,7 +103,7 @@ type MetaInsight = {
 
 type RecipeConfig = {
   startDate?: string;
-  lookbackDays?: number;
+  lookbackDays?: number | undefined;
   includeCreatives?: boolean;
   metrics?: string[];
   looqmeDirection?: string;
@@ -124,6 +124,10 @@ export type MetaSyncOptions = {
   dateFrom?: string;
   dateTo?: string;
   fullBackfill?: boolean;
+  /** Overrides the recipe/env lookback for incremental runs (hourly refresh only needs recent days). */
+  lookbackDays?: number | undefined;
+  /** Epoch ms; pairs not started by then are left for the next call (serverless time limit). */
+  deadline?: number | undefined;
 };
 
 export type MetaSyncSummary = {
@@ -131,6 +135,8 @@ export type MetaSyncSummary = {
   accounts: number;
   insights: number;
   errors: number;
+  /** Project/account pairs left unsynced because the deadline passed. */
+  skipped?: number;
 };
 
 // thumbnail_url defaults to 64×64; ask Meta for a large one (falls back if rejected).
@@ -609,6 +615,10 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
     const fetchCache: FetchCache = new Map();
 
     for (const pair of pairs) {
+      if (options.deadline && Date.now() > options.deadline) {
+        summary.skipped = (summary.skipped ?? 0) + 1;
+        continue;
+      }
       const now = new Date();
       const warnings: SyncWarning[] = [];
 
@@ -653,7 +663,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
         const direction = isLooqmeDirection(config.looqmeDirection) ? config.looqmeDirection : null;
         const today = options.dateTo ?? kyivToday();
         const configuredStart = options.dateFrom ?? config.startDate ?? daysBefore(today, 90);
-        const lookbackDays = Math.max(1, Number(config.lookbackDays ?? process.env.SYNC_LOOKBACK_DAYS ?? 28));
+        const lookbackDays = Math.max(1, Number(options.lookbackDays ?? config.lookbackDays ?? process.env.SYNC_LOOKBACK_DAYS ?? 28));
         const [previousSuccess] = await db
           .select({ id: syncRuns.id })
           .from(syncRuns)

@@ -18,7 +18,7 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Trigger production sync on the configured domain
         env:
@@ -35,10 +35,18 @@ jobs:
             echo "ZVEDENO_BASE_URL must be an HTTPS origin without path or trailing slash"
             exit 1
           fi
-          curl \
-            --fail-with-body \
-            --retry 3 \
-            --retry-delay 10 \
-            --max-time 300 \
-            -H "Authorization: Bearer $CRON_SECRET" \
-            "$ZVEDENO_BASE_URL/api/cron/hourly-sync"
+          call() {
+            curl --silent --show-error --fail-with-body \
+              --retry 2 --retry-delay 15 --max-time 295 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$ZVEDENO_BASE_URL/api/cron/hourly-sync?stage=$1"
+          }
+          # Each call has 300 s on Vercel; Meta continues where it stopped.
+          for attempt in 1 2 3 4; do
+            body=$(call meta)
+            echo "meta #$attempt: $body"
+            remaining=$(echo "$body" | jq -r '.remaining // 0')
+            [ "$remaining" = "0" ] && break
+          done
+          body=$(call google)
+          echo "google: $body"
