@@ -13,3 +13,4 @@ export function createDatabase(connectionString = process.env.DATABASE_URL) {
 
 export * from "./schema";
 export * from "./reporting-features";
+export * from "./creative-images";

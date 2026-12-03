@@ -61,6 +61,7 @@ type CreativeAggregate = {
   identity: string;
   displayName: string;
   creativeType: string;
+  funnel: string;
   assetIds: Set<string>;
   thumbnailUrl?: string;
   archivedMediaUrl?: string;
@@ -95,7 +96,7 @@ function resolveResultMetric(
   metrics: Record<string, string | number | null>,
   configured?: string
 ): string | undefined {
-  if (configured && configured in metrics) return configured;
+  if (configured) return configured;
   const preferred = [
     "action.lead",
     "action.offsite_conversion.fb_pixel_lead",
@@ -132,10 +133,33 @@ function columnName(column: number): string {
   return result;
 }
 
+function mondayOf(dateValue: string): string {
+  const date = new Date(`${dateValue}T00:00:00.000Z`);
+  const day = date.getUTCDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function addDays(dateValue: string, days: number): string {
+  const date = new Date(`${dateValue}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 function directionFromCampaign(campaignName: string | null | undefined): string {
   const value = String(campaignName ?? "").trim();
   const first = value.split(/[|\s—–-]+/u).find(Boolean);
   return (first ?? "OTHER").toLocaleUpperCase("uk-UA");
+}
+
+function funnelFromCampaign(campaignName: string | null | undefined): string {
+  const value = String(campaignName ?? "").toLocaleUpperCase("uk-UA");
+  if (/\bFORMS?\b/u.test(value)) return "Лід-форма Meta";
+  if (/\bSITE\b/u.test(value) || /\bLEADS?\b/u.test(value)) {
+    return "Лендінг / сайт";
+  }
+  return "Інше";
 }
 
 function cleanCreativeName(value: string | null | undefined): string {
@@ -143,11 +167,18 @@ function cleanCreativeName(value: string | null | undefined): string {
 }
 
 function normalizeCreativeName(value: string): string {
-  return cleanCreativeName(value).toLocaleLowerCase("uk-UA");
+  return cleanCreativeName(value)
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/gu, "")
+    .replace(/\u00A0/gu, " ")
+    .replace(/[‐‑‒–—―-]+/gu, "-")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLocaleLowerCase("uk-UA");
 }
 
-function stableCreativeKey(direction: string, identity: string): string {
-  return `creative:${direction}:${encodeURIComponent(identity)}`;
+function stableCreativeKey(direction: string, identity: string, weekStart: string): string {
+  return `creative:${direction}:${encodeURIComponent(identity)}:${weekStart}`;
 }
 
 function safeSheetTitle(value: string): string {
@@ -208,15 +239,20 @@ async function syncManagedRows(input: {
   );
   const liveRows = new Map<string, number>();
   const legacyClearData: Array<{ range: string; values: SheetCell[][] }> = [];
+  const desiredKeys = new Set(rows.map((row) => row.key));
 
   keyColumn.forEach((row, index) => {
     const key = String(row[0] ?? "").trim();
     if (!key) return;
     const rowNumber = index + 2;
-    if (clearLegacyDirectionRows && key.startsWith("direction:")) {
+    const staleCreative = key.startsWith("creative:") && !desiredKeys.has(key);
+    if (
+      clearLegacyDirectionRows
+      && (key.startsWith("direction:") || staleCreative)
+    ) {
       legacyClearData.push({
-        range: `'${escapeSheetTitle(tab)}'!A${rowNumber}:O${rowNumber}`,
-        values: [Array.from({ length: 15 }, () => "")]
+        range: `'${escapeSheetTitle(tab)}'!A${rowNumber}:P${rowNumber}`,
+        values: [Array.from({ length: 16 }, () => "")]
       });
       return;
     }
@@ -319,6 +355,24 @@ async function syncManagedRows(input: {
   return { appended: appendRows.length, updated: updateData.length };
 }
 
+function confusableTabKey(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLocaleUpperCase("uk-UA")
+    .replace(/О/g, "O")
+    .replace(/В/g, "B")
+    .replace(/А/g, "A")
+    .replace(/С/g, "C")
+    .replace(/Е/g, "E")
+    .replace(/Н/g, "H")
+    .replace(/К/g, "K")
+    .replace(/М/g, "M")
+    .replace(/Р/g, "P")
+    .replace(/Т/g, "T")
+    .replace(/Х/g, "X")
+    .replace(/І/g, "I");
+}
+
 async function configureSheets(input: {
   accessToken: string;
   spreadsheetId: string;
@@ -336,6 +390,36 @@ async function configureSheets(input: {
     if (title && sheetId !== undefined) titleToId.set(title, sheetId);
   }
 
+  const funnelColumnRequests: unknown[] = [];
+  for (const item of input.directions) {
+    const sheetId = titleToId.get(item.tab);
+    if (sheetId === undefined) continue;
+    const currentHeader = await googleValuesGet(
+      input.accessToken,
+      input.spreadsheetId,
+      `'${escapeSheetTitle(item.tab)}'!G1`
+    );
+    if (String(currentHeader[0]?.[0] ?? "").trim() === "Воронка") continue;
+    funnelColumnRequests.push({
+      insertDimension: {
+        range: {
+          sheetId,
+          dimension: "COLUMNS",
+          startIndex: 6,
+          endIndex: 7
+        },
+        inheritFromBefore: false
+      }
+    });
+  }
+  if (funnelColumnRequests.length > 0) {
+    await googleSheetsBatchUpdate(
+      input.accessToken,
+      input.spreadsheetId,
+      funnelColumnRequests
+    );
+  }
+
   const headerUpdates: Array<{ range: string; values: SheetCell[][] }> = [];
   for (const item of input.directions) {
     headerUpdates.push({
@@ -347,6 +431,7 @@ async function configureSheets(input: {
         "Стоп",
         "Креатив",
         "Назва креативу",
+        "Воронка",
         "Спенд",
         "Покази",
         "Кліки",
@@ -359,8 +444,8 @@ async function configureSheets(input: {
       ]]
     });
     headerUpdates.push({
-      range: `'${escapeSheetTitle(item.tab)}'!N2`,
-      values: [["=ARRAYFORMULA(IF(A2:A=\"\",\"\",IF(M2:M>0,G2:G/M2:M,\"\")))"]]
+      range: `'${escapeSheetTitle(item.tab)}'!O2`,
+      values: [["=ARRAYFORMULA(IF(A2:A=\"\",\"\",IF(N2:N>0,H2:H/N2:N,\"\")))"]]
     });
   }
   headerUpdates.push({
@@ -378,10 +463,19 @@ async function configureSheets(input: {
 
   const requests: unknown[] = [];
   const hiddenTabs = new Set([...LEGACY_TABS, "Sync Status", "Raw Data"]);
+  const configuredTabs = new Set(input.directions.map((item) => item.tab));
+  const configuredSkeletons = new Set(
+    input.directions.map((item) => confusableTabKey(item.tab))
+  );
   for (const [title, sheetId] of titleToId) {
+    const duplicateDirectionTab = !configuredTabs.has(title)
+      && configuredSkeletons.has(confusableTabKey(title));
     requests.push({
       updateSheetProperties: {
-        properties: { sheetId, hidden: hiddenTabs.has(title) },
+        properties: {
+          sheetId,
+          hidden: hiddenTabs.has(title) || duplicateDirectionTab
+        },
         fields: "hidden"
       }
     });
@@ -397,7 +491,7 @@ async function configureSheets(input: {
           startRowIndex: 0,
           endRowIndex: 1,
           startColumnIndex: 0,
-          endColumnIndex: 15
+          endColumnIndex: 16
         },
         cell: {
           userEnteredFormat: {
@@ -430,10 +524,26 @@ async function configureSheets(input: {
         range: {
           sheetId,
           dimension: "ROWS",
-          startRowIndex: 1
+          startIndex: 1
         },
         properties: { pixelSize: 128 },
         fields: "pixelSize"
+      }
+    });
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId,
+          startRowIndex: 1,
+          startColumnIndex: 2,
+          endColumnIndex: 4
+        },
+        cell: {
+          userEnteredFormat: {
+            numberFormat: { type: "DATE", pattern: "yyyy-mm-dd" }
+          }
+        },
+        fields: "userEnteredFormat.numberFormat"
       }
     });
     requests.push({
@@ -465,8 +575,20 @@ async function configureSheets(input: {
         range: {
           sheetId,
           dimension: "COLUMNS",
-          startIndex: 14,
-          endIndex: 15
+          startIndex: 6,
+          endIndex: 7
+        },
+        properties: { pixelSize: 150 },
+        fields: "pixelSize"
+      }
+    });
+    requests.push({
+      updateDimensionProperties: {
+        range: {
+          sheetId,
+          dimension: "COLUMNS",
+          startIndex: 15,
+          endIndex: 16
         },
         properties: { pixelSize: 240 },
         fields: "pixelSize"
@@ -479,7 +601,7 @@ async function configureSheets(input: {
             sheetId,
             startRowIndex: 0,
             startColumnIndex: 0,
-            endColumnIndex: 15
+            endColumnIndex: 16
           }
         }
       }
@@ -537,6 +659,11 @@ export async function syncDirectionReport(
   });
 
   const aggregates = new Map<string, CreativeAggregate>();
+  const lifecycle = new Map<string, {
+    launchDate: string;
+    lastActivityDate: string;
+    active: boolean;
+  }>();
   const rawRows: ManagedRow[] = [];
 
   for (const row of insightRows) {
@@ -547,20 +674,37 @@ export async function syncDirectionReport(
     if (!displayName) continue;
     const identity = normalizeCreativeName(displayName);
     if (!identity) continue;
+    const funnel = direction === "JOB" ? funnelFromCampaign(row.campaignName) : "";
+    const groupedIdentity = funnel ? `${identity}::${funnel}` : identity;
 
-    const aggregateKey = `${direction}:${identity}`;
+    const lifecycleKey = `${direction}:${groupedIdentity}`;
+    const lifecycleState = lifecycle.get(lifecycleKey) ?? {
+      launchDate: row.date,
+      lastActivityDate: row.date,
+      active: false
+    };
+    if (row.date < lifecycleState.launchDate) lifecycleState.launchDate = row.date;
+    if (row.date > lifecycleState.lastActivityDate) lifecycleState.lastActivityDate = row.date;
+    lifecycleState.active = lifecycleState.active
+      || String(row.adStatus ?? "").toUpperCase() === "ACTIVE";
+    lifecycle.set(lifecycleKey, lifecycleState);
+
+    const weekStart = mondayOf(row.date);
+    const weekEnd = addDays(weekStart, 6);
+    const aggregateKey = `${direction}:${groupedIdentity}:${weekStart}`;
     const metrics = row.metrics as Record<string, string | number | null>;
     const resultMetric = resolveResultMetric(metrics, input.config.resultMetric);
-    const current = aggregates.get(aggregateKey) ?? {
+    const current: CreativeAggregate = aggregates.get(aggregateKey) ?? {
       direction,
-      identity,
+      identity: groupedIdentity,
       displayName,
       creativeType: row.assetType ?? "unknown",
+      funnel,
       assetIds: new Set<string>(),
-      thumbnailUrl: row.thumbnailUrl ?? undefined,
-      archivedMediaUrl: row.archivedMediaUrl ?? undefined,
-      periodStart: row.date,
-      periodEnd: row.date,
+      ...(row.thumbnailUrl ? { thumbnailUrl: row.thumbnailUrl } : {}),
+      ...(row.archivedMediaUrl ? { archivedMediaUrl: row.archivedMediaUrl } : {}),
+      periodStart: weekStart,
+      periodEnd: weekEnd,
       launchDate: row.date,
       lastActivityDate: row.date,
       active: false,
@@ -568,7 +712,7 @@ export async function syncDirectionReport(
       impressions: 0,
       clicks: 0,
       results: 0
-    } satisfies CreativeAggregate;
+    };
 
     if (row.assetId) current.assetIds.add(row.assetId);
     if (row.date < current.periodStart) current.periodStart = row.date;
@@ -605,6 +749,14 @@ export async function syncDirectionReport(
         JSON.stringify(metrics)
       ]
     });
+  }
+
+  for (const aggregate of aggregates.values()) {
+    const state = lifecycle.get(`${aggregate.direction}:${aggregate.identity}`);
+    if (!state) continue;
+    aggregate.launchDate = state.launchDate;
+    aggregate.lastActivityDate = state.lastActivityDate;
+    aggregate.active = state.active;
   }
 
   let archivedCount = 0;
@@ -645,9 +797,17 @@ export async function syncDirectionReport(
   for (const direction of directions) {
     const rows = Array.from(aggregates.values())
       .filter((aggregate) => aggregate.direction === direction.key)
-      .sort((a, b) => b.spend - a.spend || a.displayName.localeCompare(b.displayName))
+      .sort((a, b) =>
+        b.periodStart.localeCompare(a.periodStart)
+        || b.spend - a.spend
+        || a.displayName.localeCompare(b.displayName)
+      )
       .map((aggregate): ManagedRow => {
-        const key = stableCreativeKey(direction.key, aggregate.identity);
+        const key = stableCreativeKey(
+          direction.key,
+          aggregate.identity,
+          aggregate.periodStart
+        );
         const previewUrl = aggregate.archivedMediaUrl ?? aggregate.thumbnailUrl;
         const preview = previewUrl
           ? `=IFERROR(IMAGE("${escapeFormula(previewUrl)}",4,120,120),"")`
@@ -665,6 +825,7 @@ export async function syncDirectionReport(
             aggregate.active ? "" : aggregate.lastActivityDate,
             preview,
             aggregate.displayName,
+            aggregate.funnel,
             rounded(aggregate.spend),
             aggregate.impressions,
             aggregate.clicks,
@@ -682,7 +843,7 @@ export async function syncDirectionReport(
       spreadsheetId: input.spreadsheetId,
       tab: direction.tab,
       rows,
-      managedColumns: 12,
+      managedColumns: 13,
       clearLegacyDirectionRows: true
     });
     appended += result.appended;
@@ -706,9 +867,9 @@ export async function syncDirectionReport(
     const tab = escapeSheetTitle(direction.tab);
     return [
       direction.key,
-      `=SUM('${tab}'!G2:G)`,
-      `=SUM('${tab}'!J2:J)`,
-      `=SUM('${tab}'!M2:M)`,
+      `=SUM('${tab}'!H2:H)`,
+      `=SUM('${tab}'!K2:K)`,
+      `=SUM('${tab}'!N2:N)`,
       `=IF(D${row}>0,B${row}/D${row},"")`,
       new Date().toISOString()
     ];

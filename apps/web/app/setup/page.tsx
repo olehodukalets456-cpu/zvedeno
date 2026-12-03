@@ -8,7 +8,6 @@ const requiredMetaEnv = [
   "META_APP_ID",
   "META_APP_SECRET",
   "META_GRAPH_API_VERSION",
-  "META_REDIRECT_URI",
   "TOKEN_ENCRYPTION_KEY"
 ] as const;
 

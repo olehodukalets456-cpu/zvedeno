@@ -27,7 +27,7 @@ function slugify(value: string): string {
 }
 
 function redirectUrl(path: string): URL {
-  return new URL(path, process.env.APP_URL ?? "http://localhost:3000");
+  return new URL(path, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 function parseDirectionRules(form: FormData): Array<{ key: string; resultLabel: string }> {
@@ -79,20 +79,6 @@ function recipeConfig(
     aiReport: {
       status: useAi ? "pending" : "disabled",
       analyzedAt: null
-    },
-    reportInterview: {
-      version: "adaptive-v1",
-      status: "questionnaire",
-      model: process.env.OPENAI_REPORT_BUILDER_MODEL ?? process.env.OPENAI_REPORT_MODEL ?? "gpt-5.6",
-      round: 0,
-      analyzedAt: null,
-      summary: "Очікується первинний аудит Meta-кабінетів.",
-      metricInventory: [],
-      recommendations: [],
-      questions: [],
-      answers: {},
-      blueprint: null,
-      warnings: []
     }
   };
   if (selectedResult !== "auto") config.resultMetric = selectedResult;
@@ -111,7 +97,7 @@ export async function POST(request: NextRequest) {
   const accountIds = form.getAll("accountIds").map(String).filter(Boolean);
   const startDate = String(form.get("startDate") ?? "");
   const projectBrief = String(form.get("projectBrief") ?? "").trim();
-  const useAi = String(form.get("useAi") ?? "on") !== "off";
+  const useAi = form.has("useAi");
 
   if ((!existingProjectId && !projectName) || accountIds.length === 0 || !startDate) {
     return NextResponse.redirect(redirectUrl("/setup/accounts?error=missing_fields"), 303);
@@ -207,7 +193,9 @@ export async function POST(request: NextRequest) {
     }
 
     const metaSummary = await syncMetaData({ projectId: project.id, dateFrom: startDate, fullBackfill: true });
-    const weekly = await refreshCreativeWeeklySnapshots({ projectId: project.id });
+    const weekly = project.id === LEGACY_DMND_PROJECT_ID
+      ? await refreshCreativeWeeklySnapshots({ projectId: project.id })
+      : { snapshots: 0 };
 
     if (project.id !== LEGACY_DMND_PROJECT_ID) {
       try {

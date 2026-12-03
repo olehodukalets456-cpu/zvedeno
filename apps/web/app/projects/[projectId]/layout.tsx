@@ -20,7 +20,7 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
   const { db, pool } = createDatabase();
   try {
     const projectOptions = await db
-      .select({ id: projects.id, name: projects.name })
+      .select({ id: projects.id, name: projects.name, slug: projects.slug })
       .from(projects)
       .where(and(eq(projects.workspaceId, currentUser.workspaceId), eq(projects.archived, false)))
       .orderBy(asc(projects.name));
@@ -29,11 +29,24 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
       redirect("/projects?error=project_not_found");
     }
 
+    const currentProject = projectOptions.find((project) => project.id === projectId);
+    const allowed = new Set(["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"]);
+    const looqmeOnly = (process.env.APP_URL ?? "").includes("traffb.online");
+    if (looqmeOnly && (!currentProject || !allowed.has(currentProject.slug))) {
+      // Old generic LOOQME links contained all campaign directions together.
+      // Route users to the correctly isolated Hub, never display mixed spend.
+      const hub = projectOptions.find((project) => project.slug === "looqme-hub");
+      redirect(hub ? `/projects/${hub.id}/analytics` : "/projects");
+    }
+    const visibleProjects = looqmeOnly || currentProject?.slug.startsWith("looqme-")
+      ? projectOptions.filter((project) => allowed.has(project.slug))
+      : projectOptions;
+
     return (
       <div className="workspaceProjectShell">
         <ProjectNav
           currentProjectId={projectId}
-          projects={projectOptions}
+          projects={visibleProjects}
           userLabel={currentUser.name ?? currentUser.email}
           role={currentUser.role}
         />

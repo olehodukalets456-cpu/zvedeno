@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { asc, desc, eq } from "drizzle-orm";
+import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
+import { and, asc, desc, eq } from "drizzle-orm";
 import {
   adAccounts,
   createDatabase,
@@ -11,8 +12,12 @@ import {
   mediaAssets,
   projectAdAccounts,
   projects,
+  reportRecipes,
   syncRuns
 } from "@zvedeno/database";
+import type { ReportInterviewState } from "@zvedeno/shared";
+import { LEGACY_DMND_PROJECT_ID } from "../../../lib/project-ai";
+import { ProjectAISection } from "./project-ai-section";
 
 type ProjectPageProps = {
   params: Promise<{ projectId: string }>;
@@ -29,6 +34,8 @@ function currentWeek(): { start: string; end: string } {
 }
 
 export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
+  const actor = await currentWorkspaceUser();
+  if (!actor) return <main className="setupMain"><section className="emptyState"><h1>Доступ заборонено</h1></section></main>;
   const { projectId } = await params;
   const query = await searchParams;
   const { db, pool } = createDatabase();
@@ -37,7 +44,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     const [project] = await db
       .select({ id: projects.id, name: projects.name, currency: projects.currency, timezone: projects.timezone })
       .from(projects)
-      .where(eq(projects.id, projectId))
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, actor.workspaceId)))
       .limit(1);
 
     if (!project) {
@@ -108,12 +115,24 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       .select({ id: creativeWeeklySnapshots.id, weekStart: creativeWeeklySnapshots.weekStart })
       .from(creativeWeeklySnapshots)
       .where(eq(creativeWeeklySnapshots.projectId, project.id));
+    const [recipe] = await db
+      .select({ config: reportRecipes.config })
+      .from(reportRecipes)
+      .where(eq(reportRecipes.projectId, project.id))
+      .limit(1);
+    const interview = ((recipe?.config ?? {}) as { reportInterview?: ReportInterviewState }).reportInterview;
+    const adaptiveBlueprint = interview?.version === "adaptive-v1" ? interview.blueprint : null;
 
     const definitionMap = new Map(definitions.map((definition) => [definition.id, definition]));
     const week = currentWeek();
 
     return (
-      <main className="setupMain projectPage">
+      <main className={project.id === "cc6f71d1-1043-4a2e-96d7-8f50484c010e"
+        ? "setupMain projectPage"
+        : "setupMain projectPage aiShell aiProjectPage"}>
+        {project.id !== "cc6f71d1-1043-4a2e-96d7-8f50484c010e" && (
+          <div className="aiAmbient" aria-hidden="true"><i /><i /><i /></div>
+        )}
         <Link className="backLink" href="/setup/accounts">← До проєктів</Link>
         <header className="projectHeader">
           <div>
@@ -123,6 +142,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <Link className="primaryButton" href={`/projects/${project.id}/analytics`}>Відкрити аналітику</Link>
+            {project.id !== LEGACY_DMND_PROJECT_ID && (
+              <Link className="secondaryButton" href={`/projects/${project.id}/report-builder`}>Конструктор звіту</Link>
+            )}
             <form action={`/api/projects/${project.id}/sync`} method="post">
               <button className="secondaryButton" type="submit">Оновити зараз</button>
             </form>
@@ -138,6 +160,8 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         {query.manualMetric === "created" && <div className="successNotice">Ручний показник створено й додано в Google Sheet.</div>}
         {query.manualValue === "saved" && <div className="successNotice">Ручний результат збережено. Формули у звіті оновлено.</div>}
         {query.error && <div className="errorNotice">Не вдалося завершити дію: {String(query.error)}</div>}
+
+        <ProjectAISection projectId={project.id} query={query} />
 
         <section className="projectGrid">
           <article className="projectPanel">
@@ -166,6 +190,33 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           </article>
         </section>
 
+        {project.id !== LEGACY_DMND_PROJECT_ID && (
+          <section className="projectPanel fullPanel featurePanel">
+            <div className="formHeading">
+              <span>Adaptive report</span>
+              <h2>{interview?.status === "ready" ? adaptiveBlueprint?.title ?? "Індивідуальний звіт" : "AI-конфігурація ще не завершена"}</h2>
+            </div>
+            <p className="panelDescription">
+              {interview?.summary ?? "Запусти AI-інтервʼю: система проаналізує всі доступні Meta-метрики, запропонує шаблони й поставить уточнювальні питання."}
+            </p>
+            {adaptiveBlueprint && (
+              <div className="featureStats">
+                <div><strong>{adaptiveBlueprint.tabs.length}</strong><span>вкладок у Google-звіті</span></div>
+                <div><strong>{adaptiveBlueprint.granularity}</strong><span>деталізація динаміки</span></div>
+                <div><strong>{adaptiveBlueprint.includeCreatives ? "Так" : "Ні"}</strong><span>аналітика креативів</span></div>
+                <div><strong>{adaptiveBlueprint.revenueMetrics.length > 0 ? "Так" : "Ні"}</strong><span>дохід і ROAS</span></div>
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <Link className="primaryButton" href={`/projects/${project.id}/report-builder`}>{interview?.status === "ready" ? "Змінити структуру" : "Пройти AI-інтервʼю"}</Link>
+              {interview?.status === "ready" && reports.length === 0 && (
+                <Link className="secondaryButton" href={`/setup/google?projectId=${project.id}`}>Створити Google-звіт</Link>
+              )}
+            </div>
+          </section>
+        )}
+
+        {(project.id === LEGACY_DMND_PROJECT_ID || adaptiveBlueprint?.includeCreatives) && (
         <section className="projectPanel fullPanel featurePanel">
           <div className="formHeading">
             <span>Creative Weekly Review</span>
@@ -181,7 +232,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             <div><strong>{assets.length}</strong><span>унікальних креативів за назвою</span></div>
           </div>
         </section>
+        )}
 
+        {(project.id === LEGACY_DMND_PROJECT_ID || adaptiveBlueprint?.includeFunnel) && (
         <section className="projectPanel fullPanel featurePanel">
           <div className="formHeading">
             <span>Manual results</span>
@@ -271,6 +324,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             </div>
           )}
         </section>
+        )}
 
         <section className="projectPanel fullPanel">
           <div className="formHeading"><span>Sync log</span><h2>Останні запуски</h2></div>

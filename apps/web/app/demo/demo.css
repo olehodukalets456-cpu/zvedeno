@@ -1,0 +1,250 @@
+/* LOOQME shares the same tracker component classes, column geometry,
+   controls and colors as the original DMND / public report.
+   Only directional navigation and demo indicators are new. */
+.looqmeTrackerDemo.trackerPage {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  padding: 12px 16px 30px;
+  background: #202020;
+  color: #e6e6e6;
+  font: 13px Arial, Helvetica, sans-serif;
+}
+.looqmeTrackerDemo .trackerHeader {
+  min-height: 43px;
+  padding: 6px 10px;
+}
+.looqmeTrackerDemo .trackerTitle strong {
+  font-size: 16px;
+  letter-spacing: 0;
+}
+.looqmeTrackerDemo .trackerTitle span {
+  font-size: 10px;
+}
+.looqmeTrackerDemo .looqmeTestTag {
+  padding: 4px 8px;
+  border: 1px solid #6a5839;
+  border-radius: 3px;
+  color: #ebc282;
+  background: #31291e;
+  font-size: 10px;
+  font-weight: bold;
+}
+.looqmeTrackerDemo .savedReports {
+  min-height: 35px;
+}
+.looqmeTrackerDemo .savedReportLink {
+  appearance: none;
+  border: 0;
+  border-right: 1px solid #383838;
+  border-radius: 0;
+  background: #242424;
+  font: 700 12px Arial, Helvetica, sans-serif;
+  cursor: pointer;
+}
+.looqmeTrackerDemo .savedReportLink:hover {
+  background: #303030;
+}
+.looqmeTrackerDemo .savedReportLink.isActive {
+  background: #303030;
+  color: #fff;
+  box-shadow: inset 0 -2px #55c464;
+}
+.looqmeTrackerDemo .looqmeReportTabs {
+  display: flex;
+  gap: 0;
+  overflow-x: auto;
+  padding: 0 7px;
+  border-right: 1px solid #363636;
+  border-bottom: 1px solid #363636;
+  border-left: 1px solid #363636;
+  background: #252525;
+}
+.looqmeTrackerDemo .looqmeReportTabs button {
+  flex: 0 0 auto;
+  min-height: 35px;
+  padding: 0 12px;
+  border: 0;
+  border-right: 1px solid #363636;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #b7b7b7;
+  font: 700 11px Arial, Helvetica, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.looqmeTrackerDemo .looqmeReportTabs button.active {
+  background: #2e2e2e;
+  color: #f4f4f4;
+  border-bottom-color: #56b866;
+}
+.looqmeTrackerDemo .looqmeDemoWarning {
+  padding: 7px 12px;
+  border-right: 1px solid #39342b;
+  border-left: 1px solid #39342b;
+  background: #302b24;
+  color: #cebea8;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.looqmeTrackerDemo .looqmeDemoWarning b {
+  color: #f7d396;
+}
+.looqmeTrackerDemo .trackerControls {
+  padding: 10px 12px !important;
+}
+.looqmeTrackerDemo .trackerControlRowPrimary > .trackerField:first-child {
+  flex: 0 0 170px;
+}
+.looqmeTrackerDemo .trackerControlRowPrimary .trackerSearch {
+  flex: 0 1 345px;
+}
+.looqmeTrackerDemo .trackerControlRowPrimary .trackerFieldWide {
+  flex: 0 1 320px;
+}
+.looqmeTrackerDemo .trackerGroupingSequence {
+  padding-bottom: 0 !important;
+}
+.looqmeTrackerDemo .trackerGroupingChip {
+  min-width: 175px;
+}
+.looqmeTrackerDemo .trackerGroupingChip select {
+  width: 100%;
+}
+.looqmeTrackerDemo .looqmeColumnButton {
+  margin-left: 6px;
+  padding: 0 13px;
+  height: 40px;
+  color: #e2e2e2;
+  border: 1px solid #4a4a4a;
+  border-radius: 5px;
+  background: #303030;
+  font-size: 12px;
+  cursor: pointer;
+}
+.looqmeTrackerDemo .looqmeColumnButton:hover {
+  background: #414141;
+}
+.looqmeTrackerDemo .looqmeMetricPicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 17px;
+  margin: -1px 0 10px;
+  padding: 9px;
+  background: #292929;
+  border: 1px solid #484848;
+  border-radius: 4px;
+}
+.looqmeTrackerDemo .looqmeMetricPicker label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #c6c6c6;
+  cursor: pointer;
+}
+.looqmeTrackerDemo .looqmeMetricPicker input {
+  accent-color: #58c269;
+}
+.looqmeTrackerDemo .trackerControlRowBottom {
+  justify-content: flex-start;
+}
+.looqmeTrackerDemo .trackerControlRowBottom .trackerField {
+  flex-basis: 160px;
+}
+.looqmeTrackerDemo .trackerControlRowBottom .trackerRangePreset {
+  flex-basis: 195px;
+}
+.looqmeTrackerDemo .trackerControlRowBottom .trackerApplyButton {
+  width: auto !important;
+  min-width: 120px;
+  margin-left: 0;
+}
+.looqmeTrackerDemo .trackerStatusBar {
+  background: #292929;
+}
+.looqmeTrackerDemo .trackerStatusBar span {
+  padding: 7px 10px;
+  font-size: 11px;
+}
+.looqmeTrackerDemo .looqmeReportTable {
+  max-height: min(75vh,920px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: #222;
+}
+.looqmeTrackerDemo .looqmeReportTable .trackerTreeHeader {
+  min-height: 40px;
+  background: #303030;
+}
+.looqmeTrackerDemo .looqmeReportTable .trackerTreeHeader > span {
+  padding: 0 9px;
+  font-size: 10px;
+}
+.looqmeTrackerDemo .looqmeReportTable .trackerTreeRow {
+  min-height: 48px;
+  background: #252525;
+}
+.looqmeTrackerDemo .looqmeReportTable .trackerTreeTotal {
+  min-height: 47px;
+  background: #303030;
+}
+.looqmeTrackerDemo .looqmeTreeParent > summary {
+  background: #272727;
+  cursor: pointer;
+}
+.looqmeTrackerDemo .looqmeTreeChild {
+  background: #222 !important;
+}
+.looqmeTrackerDemo .looqmeTreeChild:hover,
+.looqmeTrackerDemo .looqmeTreeParent > summary:hover {
+  background: #303030 !important;
+}
+.looqmeTrackerDemo .looqmeCreativeTile {
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: .03em;
+  line-height: 1;
+  color: #b2c2aa;
+  background: #303a2d;
+  border-color: #4c5e42;
+}
+.looqmeTrackerDemo .trackerTreeLabelText strong {
+  font-size: 12px;
+}
+.looqmeTrackerDemo .trackerTreeLabelText small {
+  font-size: 10px;
+}
+.looqmeTrackerDemo .looqmeTreeChild .trackerTreeLabel {
+  padding-left: 6px;
+}
+.looqmeTrackerDemo .trackerMetric {
+  color: #d8d8d8;
+  font-size: 12px;
+}
+.looqmeTrackerDemo .trackerTreeTotal .trackerMetric {
+  color: #fff;
+}
+.looqmeTrackerDemo .looqmeTableFooter {
+  padding: 10px 2px;
+  color: #8d8d8d;
+  font-size: 11px;
+}
+.looqmeTrackerDemo .looqmeTableFooter a {
+  color: #a5d7a6;
+  text-decoration: underline;
+}
+@media(max-width:800px) {
+  .looqmeTrackerDemo.trackerPage { padding: 8px 7px 25px; }
+  .looqmeTrackerDemo .trackerHeader { align-items: flex-start; flex-direction: column; }
+  .looqmeTrackerDemo .trackerControlRowPrimary > .trackerField:first-child,
+  .looqmeTrackerDemo .trackerControlRowPrimary .trackerSearch,
+  .looqmeTrackerDemo .trackerControlRowPrimary .trackerFieldWide { flex: 1 1 100%; min-width: 100%; }
+  .looqmeTrackerDemo .trackerControlRowBottom .trackerField { flex: 1 1 150px; }
+  .looqmeTrackerDemo .trackerControlRowBottom .trackerApplyButton { flex: 0 1 150px; }
+  .looqmeTrackerDemo .trackerGroupingSequence { flex-wrap: wrap; }
+}

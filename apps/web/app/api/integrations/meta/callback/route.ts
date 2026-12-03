@@ -11,6 +11,7 @@ import {
 } from "@zvedeno/database";
 import { encryptSecret } from "@zvedeno/shared";
 import { discoverMetaAdAccounts } from "../../../../../lib/meta-account-discovery";
+import { ensureLooqmeProjects } from "../../../../../lib/looqme-setup";
 
 type MetaTokenResponse = {
   access_token: string;
@@ -39,6 +40,11 @@ type MetaProfile = {
 const oauthStateCookie = "zvedeno_meta_oauth_states";
 const legacyOauthStateCookie = "zvedeno_meta_oauth_state";
 
+function runtimeOrigin(request: NextRequest | undefined) {
+  const origin = process.env.APP_URL ?? request?.nextUrl?.origin ?? "http://localhost:3000";
+  return origin.endsWith("/") ? origin.slice(0, -1) : origin;
+}
+
 async function readJson<T>(response: Response, label: string): Promise<T> {
   const payload: unknown = await response.json();
   if (!response.ok) {
@@ -47,14 +53,14 @@ async function readJson<T>(response: Response, label: string): Promise<T> {
   return payload as T;
 }
 
-function appUrl(path: string, params: Record<string, string> = {}) {
-  const url = new URL(path, process.env.APP_URL ?? "http://localhost:3000");
+function appUrl(request: NextRequest, path: string, params: Record<string, string> = {}) {
+  const url = new URL(path, runtimeOrigin(request));
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   return url;
 }
 
-function oauthFailure(error: string) {
-  const response = NextResponse.redirect(appUrl("/setup", { error }));
+function oauthFailure(request: NextRequest, error: string) {
+  const response = NextResponse.redirect(appUrl(request, "/setup", { error }));
   response.cookies.delete(oauthStateCookie);
   response.cookies.delete(legacyOauthStateCookie);
   return response;
@@ -104,7 +110,7 @@ export async function GET(request: NextRequest) {
       oauthError,
       oauthErrorDescription
     });
-    return oauthFailure("meta_oauth_denied");
+    return oauthFailure(request, "meta_oauth_denied");
   }
 
   if (!code || !returnedState) {
@@ -112,7 +118,7 @@ export async function GET(request: NextRequest) {
       hasCode: Boolean(code),
       hasState: Boolean(returnedState)
     });
-    return oauthFailure("meta_oauth_invalid_response");
+    return oauthFailure(request, "meta_oauth_invalid_response");
   }
 
   if (!acceptedStates.has(returnedState)) {
@@ -120,15 +126,15 @@ export async function GET(request: NextRequest) {
       returnedState,
       acceptedStateCount: acceptedStates.size
     });
-    return oauthFailure("meta_oauth_state_mismatch");
+    return oauthFailure(request, "meta_oauth_state_mismatch");
   }
 
   const version = process.env.META_GRAPH_API_VERSION;
   const appId = process.env.META_APP_ID;
   const appSecret = process.env.META_APP_SECRET;
-  const redirectUri = process.env.META_REDIRECT_URI;
-  if (!version || !appId || !appSecret || !redirectUri) {
-    return oauthFailure("meta_not_configured");
+  const redirectUri = new URL("/api/integrations/meta/callback", runtimeOrigin(request)).toString();
+  if (!version || !appId || !appSecret) {
+    return oauthFailure(request, "meta_not_configured");
   }
 
   const { db, pool } = createDatabase();
@@ -267,8 +273,19 @@ export async function GET(request: NextRequest) {
         });
     }
 
-    const response = NextResponse.redirect(appUrl("/setup/accounts", {
+    // The user connects Facebook once; the four LOOQME directions are then
+    // provisioned automatically if this Meta account is among their permissions.
+    // Do not block OAuth success if provisioning fails: the import button remains available.
+    let looqmeReady = false;
+    try {
+      looqmeReady = await ensureLooqmeProjects(workspace.id);
+    } catch (setupError) {
+      console.error("LOOQME auto-provisioning failed after Meta OAuth", setupError);
+    }
+
+    const response = NextResponse.redirect(appUrl(request, "/setup/accounts", {
       meta: "connected",
+      ...(looqmeReady ? { looqme: "prepared" } : {}),
       accounts: String(discovery.accounts.length),
       direct: String(discovery.directCount),
       businesses: String(discovery.businessCount),
@@ -282,7 +299,7 @@ export async function GET(request: NextRequest) {
     return response;
   } catch (error) {
     console.error("Meta OAuth callback failed", error);
-    return oauthFailure("meta_token_exchange_failed");
+    return oauthFailure(request, "meta_token_exchange_failed");
   } finally {
     await pool.end();
   }

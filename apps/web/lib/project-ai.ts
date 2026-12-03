@@ -9,6 +9,7 @@ import {
   projects,
   reportRecipes
 } from "@zvedeno/database";
+import { loadDeepProjectContext } from "./project-ai-context";
 
 export const LEGACY_DMND_PROJECT_ID = "cc6f71d1-1043-4a2e-96d7-8f50484c010e";
 
@@ -366,10 +367,11 @@ export async function analyzeProjectReport(input: {
       adNames: Array.from(item.adNames),
       creativeNames: Array.from(item.creativeNames)
     }));
+    const deepContext = await loadDeepProjectContext(project.id);
     const imageItems = campaignAggregates
       .flatMap((item) => Array.from(item.imageUrls).map((imageUrl) => ({ imageUrl, campaignName: item.campaignName })))
       .filter((item, index, values) => values.findIndex((candidate) => candidate.imageUrl === item.imageUrl) === index)
-      .slice(0, 16);
+      .slice(0, 48);
 
     const content: Array<Record<string, unknown>> = [
       {
@@ -379,8 +381,9 @@ export async function analyzeProjectReport(input: {
           `Побажання користувача: ${brief || "не задано"}`,
           "Проаналізуй лише дані цього проєкту. Не покладайся тільки на перше слово неймінгу.",
           "Врахуй назви кампаній, цілі, події, креативи, співвідношення метрик і візуальний контекст.",
+          "Прочитай усі передані rawFields кампаній, адсетів та оголошень: тексти, URL, optimization goal, creative metadata, статуси й вкладені параметри. Якщо неймінг суперечить фактичній цілі або подіям — довіряй фактам.",
           "Сформуй логічні офери/напрями та точне зіставлення кожної кампанії. Не вигадуй кампаній.",
-          JSON.stringify({ inventory, campaigns: campaignPayload })
+          JSON.stringify({ inventory, campaigns: campaignPayload, deepContext })
         ].join("\n\n")
       }
     ];

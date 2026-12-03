@@ -13,6 +13,11 @@ type GoogleTokenResponse = {
   id_token?: string;
 };
 
+function runtimeOrigin(request: NextRequest | undefined) {
+  const origin = process.env.APP_URL ?? request?.nextUrl?.origin ?? "http://localhost:3000";
+  return origin.endsWith("/") ? origin.slice(0, -1) : origin;
+}
+
 type GoogleUserInfo = {
   sub: string;
   email?: string;
@@ -26,8 +31,8 @@ async function readJson<T>(response: Response, label: string): Promise<T> {
   return payload as T;
 }
 
-function setupUrl(projectId: string, params: Record<string, string>): URL {
-  const url = new URL("/setup/google", process.env.APP_URL ?? "http://localhost:3000");
+function setupUrl(request: NextRequest, projectId: string, params: Record<string, string>): URL {
+  const url = new URL("/setup/google", runtimeOrigin(request));
   url.searchParams.set("projectId", projectId);
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   return url;
@@ -42,14 +47,14 @@ export async function GET(request: NextRequest) {
   const projectId = cookieStore.get("zvedeno_google_project_id")?.value ?? "";
 
   if (!projectId || oauthError || !code || !returnedState || !expectedState || returnedState !== expectedState) {
-    return NextResponse.redirect(setupUrl(projectId, { error: "google_oauth_failed" }));
+    return NextResponse.redirect(setupUrl(request, projectId, { error: "google_oauth_failed" }));
   }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI;
-  if (!clientId || !clientSecret || !redirectUri) {
-    return NextResponse.redirect(setupUrl(projectId, { error: "google_not_configured" }));
+  const redirectUri = new URL("/api/integrations/google/callback", runtimeOrigin(request)).toString();
+  if (!clientId || !clientSecret) {
+    return NextResponse.redirect(setupUrl(request, projectId, { error: "google_not_configured" }));
   }
 
   const { db, pool } = createDatabase();
@@ -114,13 +119,13 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const response = NextResponse.redirect(setupUrl(projectId, { google: "connected" }));
+    const response = NextResponse.redirect(setupUrl(request, projectId, { google: "connected" }));
     response.cookies.delete("zvedeno_google_oauth_state");
     response.cookies.delete("zvedeno_google_project_id");
     return response;
   } catch (error) {
     console.error("Google OAuth callback failed", error);
-    return NextResponse.redirect(setupUrl(projectId, { error: "google_oauth_failed" }));
+    return NextResponse.redirect(setupUrl(request, projectId, { error: "google_oauth_failed" }));
   } finally {
     await pool.end();
   }

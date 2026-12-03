@@ -65,7 +65,7 @@ export function ShareReportButton({ projectId }: ShareReportButtonProps) {
       });
       if (!response.ok) throw new Error("revoke_failed");
       setUrl("");
-      setMessage("Публічний доступ вимкнено");
+      setMessage("Доступ за посиланням вимкнено");
     } catch {
       setMessage("Не вдалося вимкнути доступ");
     } finally {
@@ -93,9 +93,9 @@ export function ShareReportButton({ projectId }: ShareReportButtonProps) {
           boxShadow: "0 18px 50px rgba(0,0,0,.42)"
         }}>
           <div style={{ marginBottom: 10 }}>
-            <strong style={{ display: "block", color: "#f4f4f4", fontSize: 14 }}>Публічний звіт</strong>
+            <strong style={{ display: "block", color: "#f4f4f4", fontSize: 14 }}>Звіт для команди</strong>
             <span style={{ display: "block", marginTop: 4, color: "#9b9b9b", fontSize: 12, lineHeight: 1.45 }}>
-              Клієнт побачить тільки read-only Keitaro-звіт. Доступ до проєктів, інтеграцій і синхронізації закритий.
+              Відкрити звіт можуть лише користувачі з підтвердженою поштою та доступом до workspace. Режим перегляду не дозволяє змінювати дані.
             </span>
           </div>
           {url ? (

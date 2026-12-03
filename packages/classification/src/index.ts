@@ -27,3 +27,5 @@ export function matchesRule(input: string, rule: ClassificationRule): boolean {
       return new RegExp(rule.value, "i").test(input);
   }
 }
+
+export * from "./looqme";

@@ -20,7 +20,7 @@ import { currentWorkspaceUser } from "../../../lib/auth/workspace-user";
 import { LEGACY_DMND_PROJECT_ID } from "../../../lib/project-ai";
 
 function appUrl(path: string): URL {
-  return new URL(path, process.env.APP_URL ?? "http://localhost:3000");
+  return new URL(path, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 function uniqueTabs(values: string[]): string[] {

@@ -8,7 +8,7 @@ import {
 import { syncManualWeeklyReports } from "@zvedeno/sync-engine";
 
 function projectUrl(projectId: string): URL {
-  return new URL(`/projects/${projectId}`, process.env.APP_URL ?? "http://localhost:3000");
+  return new URL(`/projects/${projectId}`, (process.env.APP_URL ?? "http://localhost:3000"));
 }
 
 function metricKey(value: string): string {

@@ -1,0 +1,507 @@
+import Link from "next/link";
+import { Suspense, type ReactNode } from "react";
+import { notFound, redirect } from "next/navigation";
+import { createDatabase, ensureCreativeImagesTable } from "@zvedeno/database";
+import {
+  DEFAULT_METRICS, DIM_LABELS, METRICS, PRESETS, VIDEO_METRICS,
+  directionResult, eventLabel, formatMetric, googleEvents, kyivDate, leaves, metaEvents, metricValue,
+  optionalNumber, pivot, resolvePeriod, resultBreakdown, sortedChildren, videoFormat,
+  type ColumnKey, type Dim, type Fact, type MetricKey, type Node
+} from "@zvedeno/reporting/looqme-report";
+import { canManageWorkspace, currentWorkspaceAccess, type CurrentWorkspaceUser } from "../../../lib/auth/workspace-user";
+import { loadUahRates } from "../../../lib/fx";
+import { SignOutButton } from "../../components/sign-out-button";
+import { DirectionSwitcher } from "../../dashboard/direction-switcher";
+import { AutoSubmitForm, TreeController } from "../../dashboard/report-client";
+import "../../dashboard/report.css";
+
+export const dynamic = "force-dynamic";
+
+type Query = Record<string, string | string[] | undefined>;
+/** View-only link mode: no login, fixed workspace and directions, no admin actions. */
+export type ShareContext = { token: string; workspaceId: string; label: string; projectSlugs: string[] };
+type Props = { projectId?: string; unified?: boolean; query: Query; share?: ShareContext };
+
+const ORDER = ["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"] as const;
+const SLUGS = new Set<string>(ORDER);
+const GOOGLE_ONLY: Dim[] = ["keyword", "searchTerm"];
+const MAX_GROUPS = 4;
+const GROUP_PARAMS = ["group1", "group2", "group3", "group4"] as const;
+// "account" is not offered: LOOQME has exactly one Meta and one Google account.
+const GROUPABLE: Dim[] = ["campaign", "adGroup", "creative", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"];
+
+const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean }> = [
+  { id: "campaigns", label: "Кампанії", dims: ["campaign"] },
+  { id: "adgroups", label: "Групи", dims: ["adGroup"] },
+  { id: "creatives", label: "Креативи", dims: ["creative"] },
+  { id: "days", label: "Дні", dims: ["date"] },
+  { id: "months", label: "Місяці", dims: ["month"] },
+  { id: "directions", label: "Напрями", dims: ["project"] },
+  { id: "sources", label: "Джерела", dims: ["source"] },
+  { id: "keywords", label: "Ключі", dims: ["keyword"], google: true },
+  { id: "search_terms", label: "Пошукові запити", dims: ["searchTerm"], google: true },
+  { id: "video", label: "Відео", dims: ["creative"], video: true }
+];
+const LEGACY_REPORT: Record<string, string> = {
+  overview: "campaigns", campaign: "campaigns", adgroup: "adgroups", creative: "creatives", day: "days", month: "months"
+};
+
+function all(value: string | string[] | undefined): string[] {
+  return Array.isArray(value) ? value : value ? [value] : [];
+}
+function single(value: string | string[] | undefined): string {
+  return all(value)[0] ?? "";
+}
+function kyivTime(value: Date | string | null | undefined): string {
+  if (!value) return "ще не було";
+  return new Intl.DateTimeFormat("uk-UA", { timeZone: "Europe/Kyiv", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+    .format(new Date(value));
+}
+
+function hrefWith(base: string, query: Query, patch: Record<string, string | string[] | null>): string {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) for (const item of all(value)) q.append(key, item);
+  for (const [key, value] of Object.entries(patch)) {
+    q.delete(key);
+    if (value !== null) for (const item of Array.isArray(value) ? value : [value]) q.append(key, item);
+  }
+  return base + "?" + q.toString();
+}
+
+function groupPatch(dims: Dim[]): Record<string, string | null> {
+  const patch: Record<string, string | null> = { addGroup: null, sort: null, order: null };
+  GROUP_PARAMS.forEach((name, index) => { patch[name] = dims[index] ?? null; });
+  return patch;
+}
+
+const isEventColumn = (key: string) => /^(ev|ce):.{1,120}$/.test(key);
+
+function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
+  const badge = node.sources.size === 1 && (node.dim === "campaign" || node.dim === "creative" || node.dim === "adGroup")
+    ? (node.sources.has("meta") ? "M" : "G") : node.sources.size === 2 && node.dim === "creative" ? "MG" : null;
+  return <>
+    {showImage && node.dim === "creative" && (node.image || node.sources.has("meta")) && (node.image
+      ? <span className="ktThumb"><img src={node.image} alt="" loading="lazy" referrerPolicy="no-referrer" /></span>
+      : <span className="ktThumb ktThumbEmpty" title="Прев'ю ще не завантажено — з'явиться після синхронізації" />)}
+    {badge && <span className={"ktSrc ktSrc" + badge}>{badge}</span>}
+    <span className="ktLabel" title={node.label}>{node.label}</span>
+  </>;
+}
+
+function MetricCells({ node, columns }: { node: Node; columns: ColumnKey[] }) {
+  return <>{columns.map((key) => {
+    const mixed = (key === "results" || key === "cpa" || key === "cr") && node.resultTypes.size > 1;
+    const title = key === "results" || mixed ? resultBreakdown(node)
+      : key === "spend" && node.spendOriginal.size ? Array.from(node.spendOriginal).map(([c, v]) => v.toFixed(2) + " " + c).join(" + ")
+      : undefined;
+    const zero = key.startsWith("ev:") && metricValue(node, key) === 0;
+    return <td key={key} className={"ktNum" + (mixed ? " ktMixed" : "") + (zero ? " ktZero" : "")} title={title}>{formatMetric(node, key)}</td>;
+  })}</>;
+}
+
+function TreeRows({ node, columns, sort, order, explicitSort }:
+  { node: Node; columns: ColumnKey[]; sort: ColumnKey | "name"; order: "asc" | "desc"; explicitSort: boolean }): ReactNode {
+  const out: ReactNode[] = [];
+  const walk = (current: Node, parentId: string) => {
+    for (const child of sortedChildren(current, sort, order, explicitSort)) {
+      const hasChildren = child.children.size > 0;
+      out.push(
+        <tr key={child.id} data-id={child.id} data-parent={parentId} data-depth={child.depth}
+          hidden={child.depth > 1} className={"ktDepth" + Math.min(child.depth, 3)}>
+          <td className="ktName" style={{ paddingLeft: 10 + (child.depth - 1) * 18 }}>
+            <span className={"ktCaret" + (hasChildren ? "" : " isLeaf")} {...(hasChildren ? { "data-toggle": child.id } : {})}>▸</span>
+            <NameCell node={child} showImage />
+          </td>
+          <MetricCells node={child} columns={columns} />
+        </tr>
+      );
+      if (hasChildren) walk(child, child.id);
+    }
+  };
+  walk(node, "t");
+  return out;
+}
+
+export async function LooqmeAnalytics({ projectId, unified = false, query, share }: Props) {
+  let user: CurrentWorkspaceUser | null = null;
+  let workspaceId: string;
+  if (share) {
+    workspaceId = share.workspaceId;
+    unified = true;
+  } else {
+    const access = await currentWorkspaceAccess();
+    if (access.status === "auth_unavailable") {
+      return <main className="kt"><div className="ktNotice">Сервіс авторизації тимчасово не відповідає. Онови сторінку за кілька секунд — вихід з акаунту не потрібен.</div></main>;
+    }
+    if (access.status !== "allowed") redirect("/auth/sign-in?callbackUrl=%2Fdashboard");
+    user = access.user;
+    workspaceId = user.workspaceId;
+  }
+
+  const { pool } = createDatabase();
+  try {
+    const projectResult = await pool.query<{ id: string; name: string; slug: string }>(
+      unified
+        ? "SELECT id,name,slug FROM projects WHERE workspace_id=$1 AND slug=ANY($2::text[]) AND archived=false"
+        : "SELECT id,name,slug FROM projects WHERE id=$1 AND workspace_id=$2 AND archived=false",
+      unified ? [workspaceId, ORDER] : [projectId, workspaceId]
+    );
+    const available = projectResult.rows.filter((p) => SLUGS.has(p.slug) && (!share || share.projectSlugs.includes(p.slug)))
+      .sort((a, b) => ORDER.indexOf(a.slug as typeof ORDER[number]) - ORDER.indexOf(b.slug as typeof ORDER[number]));
+    if (!available.length) notFound();
+    const requested = single(query.projects).split(",").filter(Boolean);
+    const requestedAvailable = available.filter((p) => requested.includes(p.slug));
+    // Unknown or not-shared directions in the URL fall back to the first allowed one.
+    const selected = unified ? (requestedAvailable.length ? requestedAvailable : available.slice(0, 1)) : available;
+    const selectedIds = selected.map((p) => p.id);
+    const selectedSlugs = selected.map((p) => p.slug);
+
+    // ── Report definition (Keitaro-style: a preset tab + freely editable groupings) ──
+    const reportId = LEGACY_REPORT[single(query.report)] ?? single(query.report);
+    const report = REPORTS.find((r) => r.id === reportId) ?? REPORTS[0]!;
+    const isDim = (x: string): x is Dim => (GROUPABLE as string[]).includes(x);
+    const customDims = [...GROUP_PARAMS.map((name) => single(query[name])), single(query.addGroup)]
+      .filter(isDim).filter((x, i, arr) => arr.indexOf(x) === i).slice(0, MAX_GROUPS);
+    const dims: Dim[] = customDims.length ? customDims : [...report.dims];
+    const view: "flat" | "tree" = single(query.view) === "tree" ? "tree" : "flat";
+    const googleOnly = dims.some((d) => GOOGLE_ONLY.includes(d));
+    const requestedSource = single(query.source);
+    const source = googleOnly ? "google" : requestedSource === "meta" || requestedSource === "google" ? requestedSource : "all";
+    const period = resolvePeriod(single(query.range) || "last7", kyivDate(), single(query.from), single(query.to));
+    const chosen = all(query.cols).filter((c) => METRICS.some((m) => m.key === c) || isEventColumn(c)) as ColumnKey[];
+    const columns: ColumnKey[] = chosen.length
+      ? [...METRICS.map((m) => m.key).filter((k) => chosen.includes(k)), ...chosen.filter(isEventColumn)]
+      : report.video ? VIDEO_METRICS : DEFAULT_METRICS;
+    const sortParam = single(query.sort);
+    const explicitSort = sortParam !== "";
+    const dimSort = /^d[0-3]$/.test(sortParam) ? Number(sortParam.slice(1)) : null;
+    const sort: ColumnKey | "name" = sortParam === "name" || dimSort !== null ? "name"
+      : (METRICS.some((m) => m.key === sortParam) || isEventColumn(sortParam) ? sortParam as ColumnKey : "spend");
+    const order = single(query.order) === "asc" ? "asc" : "desc";
+    const search = single(query.search).trim().toLocaleLowerCase("uk-UA");
+
+    // Latest Meta sync: freshness, custom conversion names, unassigned campaigns.
+    const lastMeta = await pool.query<{
+      at: Date | null; unclassified: Array<{ campaign: string; spend: number }> | null; names: Record<string, string> | null;
+    }>(`SELECT finished_at AS at, metadata->'unclassified' AS unclassified, metadata->'customConversions' AS names FROM sync_runs
+       WHERE project_id = ANY($1::uuid[]) AND job_type='meta_sync' AND status='succeeded'
+       ORDER BY finished_at DESC NULLS LAST LIMIT 1`, [selectedIds]);
+    const customNames = lastMeta.rows[0]?.names ?? {};
+
+    type Row = Omit<Fact, "spendUah" | "results" | "resultType"> & { slug: string; events: Record<string, number> };
+    const rows: Row[] = [];
+
+    // ── Meta: ad × day facts ──
+    if (source !== "google") {
+      await ensureCreativeImagesTable(pool);
+      const meta = await pool.query<{
+        date: string; campaign: string | null; ad_group: string | null; creative: string | null;
+        image: string | null; archived_image: string | null; stored_at: number | null; asset_id: string | null;
+        account: string; account_currency: string | null; project_name: string; project_slug: string;
+        metrics: Record<string, unknown>;
+      }>(`SELECT d.insight_date::text AS date, c.name AS campaign, s.name AS ad_group,
+            p.name AS project_name, p.slug AS project_slug,
+            coalesce(m.canonical_name, a.name) AS creative, m.thumbnail_url AS image, m.archived_media_url AS archived_image,
+            m.id AS asset_id, extract(epoch FROM ci.fetched_at)::bigint AS stored_at,
+            aa.external_account_id AS account, coalesce(aa.currency, p.currency) AS account_currency, d.metrics
+          FROM daily_insights d
+          LEFT JOIN campaigns c ON c.id = d.campaign_id
+          LEFT JOIN ad_sets s ON s.id = d.adset_id
+          LEFT JOIN ads a ON a.id = d.ad_id
+          LEFT JOIN media_assets m ON m.id = d.media_asset_id
+          LEFT JOIN creative_images ci ON ci.media_asset_id = m.id
+          JOIN ad_accounts aa ON aa.id = d.ad_account_id
+          JOIN projects p ON p.id = d.project_id AND p.workspace_id = $4::uuid
+          WHERE d.project_id = ANY($1::uuid[]) AND d.insight_date BETWEEN $2::date AND $3::date`,
+        [selectedIds, period.from, period.to, workspaceId]);
+      for (const item of meta.rows) {
+        const m = item.metrics || {};
+        const campaign = item.campaign || "Без назви";
+        const creative = item.creative || "Без назви";
+        const views3s = optionalNumber(m["action.video_view"]);
+        rows.push({
+          date: item.date, source: "meta", account: item.account, project: item.project_name, slug: item.project_slug,
+          campaign, adGroup: item.ad_group || "—", creative, keyword: "", searchTerm: "",
+          format: videoFormat("meta", campaign, creative),
+          // Own permanent copy first; Meta CDN links expire within days.
+          image: item.stored_at && item.asset_id
+            ? (share ? "/s/" + share.token + "/img/" : "/api/creative-image/") + item.asset_id + "?v=" + item.stored_at
+            : item.archived_image || item.image || null,
+          spend: optionalNumber(m.spend) ?? 0, currency: item.account_currency || "USD",
+          impressions: optionalNumber(m.impressions) ?? 0,
+          // Link clicks, as in Ads Manager's CPC. "clicks" also counts likes and profile taps.
+          clicks: optionalNumber(m.inline_link_clicks) ?? 0,
+          events: metaEvents(m, customNames),
+          views3s, thruplays: views3s === null ? null : optionalNumber(m["video_thruplay.video_view"]) ?? 0
+        });
+      }
+    }
+
+    // ── Google: exactly one grain per view, never summed across grains ──
+    const grain = dims.includes("keyword") ? "keyword_day" : dims.includes("searchTerm") ? "search_term_day"
+      : dims.some((d) => d === "creative" || d === "adGroup" || d === "format") || report.video ? "ad_day" : "campaign_day";
+    const googleStatus = await pool.query<{ status: string; last_sync_at: Date | null; last_error: string | null }>(
+      "SELECT status,last_sync_at,last_error FROM google_ads_auth WHERE workspace_id=$1 ORDER BY updated_at DESC NULLS LAST LIMIT 1",
+      [workspaceId]).catch(() => ({ rows: [] as Array<{ status: string; last_sync_at: Date | null; last_error: string | null }> }));
+    if (source !== "meta") {
+      const google = await pool.query<{
+        date: string; customer_id: string; campaign_name: string; ad_group_name: string | null; project_name: string; project_slug: string;
+        ad_name: string | null; creative_name: string | null; keyword_text: string | null; search_term: string | null;
+        media_url: string | null; currency: string; format: string | null; conv: Record<string, unknown> | null;
+        spend: number; impressions: number; clicks: number;
+      }>(`SELECT g.report_date::text AS date, g.customer_id, g.campaign_name, g.ad_group_name, g.ad_name, g.creative_name,
+            p.name AS project_name, p.slug AS project_slug, g.keyword_text, g.search_term, g.media_url, g.currency, g.format,
+            g.raw->'conv' AS conv, spend::float8 AS spend, impressions::float8 AS impressions, clicks::float8 AS clicks
+          FROM google_ads_daily_facts g JOIN projects p ON p.id = g.project_id AND p.workspace_id = $5::uuid
+          WHERE g.project_id = ANY($1::uuid[]) AND g.grain = $2 AND g.report_date BETWEEN $3::date AND $4::date`,
+        [selectedIds, grain, period.from, period.to, workspaceId]);
+      for (const item of google.rows) {
+        const creative = item.creative_name || item.ad_name || item.campaign_name;
+        rows.push({
+          date: item.date, source: "google", account: item.customer_id, project: item.project_name, slug: item.project_slug,
+          campaign: item.campaign_name, adGroup: item.ad_group_name || "—", creative,
+          keyword: item.keyword_text || "", searchTerm: item.search_term || "",
+          format: videoFormat("google", item.campaign_name, creative, item.format),
+          image: item.media_url, spend: item.spend, currency: item.currency,
+          impressions: item.impressions, clicks: item.clicks,
+          events: googleEvents(item.conv), views3s: null, thruplays: null
+        });
+      }
+    }
+
+    // ── Results: one definition per direction, chosen from the events present ──
+    const totalsBySlug = new Map<string, Record<string, number>>();
+    for (const row of rows) {
+      const totals = totalsBySlug.get(row.slug) ?? {};
+      for (const [id, value] of Object.entries(row.events)) totals[id] = (totals[id] ?? 0) + value;
+      totalsBySlug.set(row.slug, totals);
+    }
+    const resultBySlug = new Map(selected.map((p) => [p.slug, directionResult(p.slug, totalsBySlug.get(p.slug) ?? {})]));
+
+    // ── Currency: everything in UAH at the NBU rate of the spend date ──
+    const fx = await loadUahRates(pool, [...rows.map((r) => r.currency), "USD"], period.from, period.to);
+    const facts: Fact[] = rows
+      .filter((r) => !report.video || r.views3s !== null || /YouTube/.test(r.format))
+      .filter((r) => !search || [r.campaign, r.adGroup, r.creative, r.keyword, r.searchTerm]
+        .some((x) => x.toLocaleLowerCase("uk-UA").includes(search)))
+      .map((r) => {
+        const rate = fx.rate(r.currency, r.date);
+        const result = resultBySlug.get(r.slug);
+        return {
+          ...r, spendUah: rate === null ? null : r.spend * rate,
+          results: result ? result.ids.reduce((sum, id) => sum + (r.events[id] ?? 0), 0) : null,
+          resultType: result?.label ?? "—"
+        };
+      });
+    const tree = pivot(facts, dims);
+    const usdToday = fx.rate("USD", period.to);
+    const activeEvents = Array.from(tree.events.entries()).filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
+    const columnLabel = (key: ColumnKey) => key.startsWith("ev:") ? eventLabel(key.slice(3), customNames)
+      : key.startsWith("ce:") ? "Ціна: " + eventLabel(key.slice(3), customNames)
+      : METRICS.find((m) => m.key === key)!.label;
+    const columnHint = (key: ColumnKey) => key.startsWith("ev:") ? "Кількість подій" : key.startsWith("ce:") ? "Витрати / кількість подій"
+      : METRICS.find((m) => m.key === key)!.hint;
+
+    const metaUnassigned = lastMeta.rows[0]?.unclassified ?? [];
+    const status = googleStatus.rows[0];
+    const googleUnassigned = status?.last_error?.match(/Нерозподілені кампанії: (.*)$/)?.[1];
+    const googleError = status?.last_error && !googleUnassigned ? status.last_error : status?.last_error?.split("Нерозподілені кампанії:")[0]?.replace(/;\s*$/, "").trim();
+
+    const canManage = !!user && canManageWorkspace(user);
+    const base = share ? "/s/" + share.token : unified ? "/dashboard" : "/projects/" + selected[0]!.id + "/analytics";
+    const formKey = JSON.stringify(query);
+    const notice = single(query.metaSynced)
+      ? "Meta: " + (single(query.metaSynced) === "ok" ? "оновлено, рядків " + (single(query.metaRows) || "0") : single(query.metaSynced) === "partial" ? "оновлено частково" : "помилка оновлення")
+      : single(query.googleAds) === "synced" ? "Google Ads: оновлено"
+      : single(query.error) ? "Помилка: " + single(query.error) : "";
+
+    // Flat (Keitaro) rows: every combination of the chosen groupings, e.g. campaign → creative pairs.
+    const flat = view === "flat" || dims.length === 1;
+    const flatRows = flat ? leaves(tree).sort((a, b) => {
+      const dir = order === "asc" ? 1 : -1;
+      if (dimSort !== null) return dir * (a.path[dimSort]?.label ?? "").localeCompare(b.path[dimSort]?.label ?? "", "uk-UA", { numeric: true });
+      if (!explicitSort && (dims[0] === "date" || dims[0] === "month")) {
+        const byDate = b.path[0]!.label.localeCompare(a.path[0]!.label);
+        if (byDate) return byDate;
+      }
+      const key = sort === "name" ? "spend" : sort;
+      const x = metricValue(a.node, key), y = metricValue(b.node, key);
+      if (x === null && y === null) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return (sort === "name" ? -1 : dir) * (x - y);
+    }) : [];
+
+    const sortLink = (key: string, active: boolean) => hrefWith(base, query, { sort: key, order: active && order === "desc" ? "asc" : "desc" });
+    const arrow = (active: boolean) => active ? (order === "asc" ? " ▲" : " ▼") : "";
+    const definitions = selected.map((p) => [p.name, resultBySlug.get(p.slug)?.label ?? "—"] as const);
+
+    return <main className="kt">
+      {share && <>
+        <header className="ktTop">
+          <span className="ktBrand">Zvedeno</span>
+          <span className="ktTopTitle">{share.label}</span>
+          <span className="ktViewOnly">Лише перегляд</span>
+        </header>
+        {available.length > 1 && <Suspense fallback={<div className="ktBar">Напрями</div>}>
+          <DirectionSwitcher basePath={base} options={available.map((p) => ({ slug: p.slug, name: p.name }))} selected={selectedSlugs} />
+        </Suspense>}
+      </>}
+      {unified && !share && <>
+        <header className="ktTop">
+          <Link className="ktBrand" href="/dashboard">Zvedeno</Link>
+          <span className="ktTopTitle">LOOQME · Traffic</span>
+          <nav className="ktTopNav">
+            <Link href="/setup">Підключення</Link>
+            {canManage && <Link href="/users">Користувачі</Link>}
+            {canManage && <Link href="/dashboard/shares">Поділитись</Link>}
+          </nav>
+          <span className="ktUser">{user?.name || user?.email}<small>{user?.role}</small></span>
+          <SignOutButton className="ktLinkButton" />
+        </header>
+        <Suspense fallback={<div className="ktBar">Напрями</div>}>
+          <DirectionSwitcher options={available.map((p) => ({ slug: p.slug, name: p.name }))} selected={selectedSlugs} />
+        </Suspense>
+      </>}
+
+      <nav className="ktTabs" aria-label="Звіти">
+        {REPORTS.map((tab) => <Link key={tab.id} className={"ktTab" + (tab.id === report.id && dims.join() === tab.dims.join() ? " isActive" : "")}
+          href={hrefWith(base, query, { report: tab.id, ...groupPatch([]), view: null, ...(tab.google ? { source: "google" } : report.google ? { source: null } : {}),
+            ...(tab.video || report.video ? { cols: null } : {}) })}>{tab.label}</Link>)}
+        <span className="ktTabsSpacer" />
+        {canManage && <form action="/api/dashboard/sync-meta" method="post">
+          <input type="hidden" name="projects" value={selectedSlugs.join(",")} />
+          <button className="ktBtn" type="submit" title={"Останнє оновлення: " + kyivTime(lastMeta.rows[0]?.at)}>↻ Meta</button>
+        </form>}
+        {canManage && status && <form action="/api/integrations/google-ads/sync" method="post">
+          <input type="hidden" name="projects" value={selectedSlugs.join(",")} />
+          <button className="ktBtn" type="submit" title={"Останнє оновлення: " + kyivTime(status.last_sync_at)}>↻ Google</button>
+        </form>}
+        {canManage && !status && <Link className="ktBtn" href="/api/integrations/google-ads/connect">Підключити Google</Link>}
+        {canManage && <Link className="ktBtn ktBtnAccent" href={"/dashboard/shares?projects=" + selectedSlugs.join(",")}>Поділитись</Link>}
+      </nav>
+
+      <AutoSubmitForm key={formKey} className="ktFilters">
+        {unified && <input type="hidden" name="projects" value={selectedSlugs.join(",")} />}
+        <input type="hidden" name="report" value={report.id} />
+        {dims.map((d, i) => <input key={i} type="hidden" name={GROUP_PARAMS[i]} value={d} />)}
+        {dims.length > 1 && <input type="hidden" name="view" value={view} />}
+        {explicitSort && <input type="hidden" name="sort" value={sortParam} />}
+        {explicitSort && <input type="hidden" name="order" value={order} />}
+        <select name="range" defaultValue={period.preset} aria-label="Період">
+          {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+        </select>
+        <input type="date" name="from" defaultValue={period.from} aria-label="Від" />
+        <span className="ktDash">—</span>
+        <input type="date" name="to" defaultValue={period.to} aria-label="До" />
+        <select name="source" defaultValue={source} disabled={googleOnly} aria-label="Джерело">
+          <option value="all">Meta + Google</option>
+          <option value="meta">Meta Ads</option>
+          <option value="google">Google Ads</option>
+        </select>
+        {googleOnly && <input type="hidden" name="source" value="google" />}
+        <input type="search" name="search" defaultValue={single(query.search)} placeholder="Пошук: кампанія, креатив, ключ…" aria-label="Пошук" />
+        <details className="ktCols">
+          <summary>Колонки</summary>
+          <div className="ktColsMenu">
+            <div className="ktColsTitle">Метрики</div>
+            {METRICS.map((m) => <label key={m.key} title={m.hint}>
+              <input type="checkbox" name="cols" value={m.key} defaultChecked={columns.includes(m.key)} />{m.label}
+            </label>)}
+            <div className="ktColsTitle">Події за період <small>к-сть · ціна</small></div>
+            {!activeEvents.length && <div className="ktColsEmpty">Подій немає</div>}
+            {activeEvents.map(([id, total]) => <div key={id} className="ktColsEvent" title={eventLabel(id, customNames) + ": " + Math.round(total * 100) / 100}>
+              <span>{eventLabel(id, customNames)} <small>{Math.round(total * 100) / 100}</small></span>
+              <input type="checkbox" name="cols" value={"ev:" + id} defaultChecked={columns.includes(("ev:" + id) as ColumnKey)} aria-label="Кількість" />
+              <input type="checkbox" name="cols" value={"ce:" + id} defaultChecked={columns.includes(("ce:" + id) as ColumnKey)} aria-label="Ціна" />
+            </div>)}
+          </div>
+        </details>
+        <noscript><button className="ktBtn" type="submit">Застосувати</button></noscript>
+
+        <div className="ktGroups" aria-label="Групування">
+          <span className="ktGroupLabel">Групування</span>
+          {dims.map((d, i) => <span key={d} className="ktChip">
+            {i > 0 && <Link className="ktChipBtn" title="Перемістити вліво" href={hrefWith(base, query, groupPatch(dims.map((x, j) => j === i - 1 ? d : j === i ? dims[i - 1]! : x)))}>‹</Link>}
+            <span className="ktChipName">{DIM_LABELS[d]}</span>
+            {i < dims.length - 1 && <Link className="ktChipBtn" title="Перемістити вправо" href={hrefWith(base, query, groupPatch(dims.map((x, j) => j === i + 1 ? d : j === i ? dims[i + 1]! : x)))}>›</Link>}
+            {dims.length > 1 && <Link className="ktChipBtn ktChipX" title="Прибрати" href={hrefWith(base, query, groupPatch(dims.filter((_, j) => j !== i)))}>×</Link>}
+          </span>)}
+          {dims.length < MAX_GROUPS && <select name="addGroup" defaultValue="" aria-label="Додати групування" className="ktAddGroup">
+            <option value="">+ Додати</option>
+            {GROUPABLE.filter((d) => !dims.includes(d) && !(GOOGLE_ONLY.includes(d) && dims.some((x) => GOOGLE_ONLY.includes(x))))
+              .map((d) => <option key={d} value={d}>{DIM_LABELS[d]}</option>)}
+          </select>}
+          {dims.length > 1 && <span className="ktViewSwitch">
+            <Link className={flat ? "isActive" : ""} href={hrefWith(base, query, { view: "flat" })}>Таблиця</Link>
+            <Link className={!flat ? "isActive" : ""} href={hrefWith(base, query, { view: "tree" })}>Дерево</Link>
+          </span>}
+        </div>
+      </AutoSubmitForm>
+
+      <div className="ktBar">
+        <span>{selected.map((p) => p.name).join(" + ")}</span>
+        <span>{period.from} — {period.to}</span>
+        <span title="Що рахується в колонці «Результати»">Результат: {definitions.map(([name, label]) => (selected.length > 1 ? name + " — " : "") + label).join(" · ")}</span>
+        <span>Meta: {kyivTime(lastMeta.rows[0]?.at)}</span>
+        <span>Google: {kyivTime(status?.last_sync_at)}</span>
+        {usdToday && <span title="Офіційний курс НБУ; кожен день витрат конвертується за своїм курсом">1 $ = {usdToday.toFixed(2)} ₴</span>}
+        {!flat && <span className="ktBarActions">
+          <button type="button" data-tree-all="open">Розгорнути все</button>
+          <button type="button" data-tree-all="close">Згорнути</button>
+        </span>}
+      </div>
+      {notice && !share && <div className="ktNotice">{notice}</div>}
+      {fx.missing && <div className="ktNotice ktWarn">Курс НБУ недоступний — частина витрат показана в оригінальній валюті, CPC/CPM/CPA для них не рахуються.</div>}
+      {!share && (metaUnassigned.length > 0 || googleUnassigned) && <div className="ktNotice ktWarn">
+        Кампанії без напряму (не входять у жоден звіт — перейменуй, щоб назва містила GETBUZZ / HUB / REPORT / THINK):
+        {metaUnassigned.length > 0 && <> Meta — {metaUnassigned.slice(0, 6).map((c) => c.campaign + " (" + c.spend.toFixed(2) + " $)").join(", ")}{metaUnassigned.length > 6 ? " …" : ""}.</>}
+        {googleUnassigned && <> Google — {googleUnassigned}</>}
+      </div>}
+      {!share && googleError && <div className="ktNotice ktWarn">Google Ads: {googleError}</div>}
+
+      <div className="ktTableWrap">
+        <table className="ktTable" id="kt-report">
+          <thead>
+            <tr>
+              {flat
+                ? dims.map((d, i) => <th key={d} className={"ktName" + (i > 0 ? " ktDimCol" : "")}>
+                    <Link href={sortLink("d" + i, dimSort === i)}>{DIM_LABELS[d]}{arrow(dimSort === i)}</Link>
+                  </th>)
+                : <th className="ktName">
+                    <Link href={sortLink("name", sort === "name")}>{dims.map((d) => DIM_LABELS[d]).join(" / ")}{arrow(sort === "name")}</Link>
+                  </th>}
+              {columns.map((key) => {
+                const active = explicitSort && sort === key;
+                return <th key={key} className="ktNum" title={columnHint(key)}>
+                  <Link href={sortLink(key, active)}>{columnLabel(key)}{arrow(active)}</Link>
+                </th>;
+              })}
+            </tr>
+            <tr className="ktTotal">
+              <td className="ktName" colSpan={flat ? dims.length : 1}>Всього <small>{flat ? flatRows.length + " рядків" : facts.length + " фактів"}</small></td>
+              <MetricCells node={tree} columns={columns} />
+            </tr>
+          </thead>
+          <tbody>
+            {flat
+              ? flatRows.map(({ node, path }) => <tr key={node.id}>
+                  {path.map((cell, i) => <td key={i} className={"ktName" + (i > 0 ? " ktDimCol" : "")}><NameCell node={cell} showImage /></td>)}
+                  <MetricCells node={node} columns={columns} />
+                </tr>)
+              : <TreeRows node={tree} columns={columns} sort={sort} order={order} explicitSort={explicitSort} />}
+          </tbody>
+        </table>
+        {!facts.length && <div className="ktEmpty">
+          {source === "google" && !status ? "Google Ads не підключено." : "За вибраний період і фільтри даних немає."}
+        </div>}
+      </div>
+      {tree.resultTypes.size > 1 && <div className="ktFoot">
+        «—» у результатах: у рядку змішано різні напрями з різними результатами ({Array.from(tree.resultTypes.keys()).join(", ")}). Наведи курсор, щоб побачити розбивку, або додай групування «Напрям».
+      </div>}
+      <TreeController tableId="kt-report" />
+    </main>;
+  } finally {
+    await pool.end();
+  }
+}

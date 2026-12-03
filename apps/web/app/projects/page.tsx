@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { asc, count, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq } from "drizzle-orm";
+import { LOOQME_META_ACCOUNT_ID } from "@zvedeno/classification";
 import { redirect } from "next/navigation";
 import {
   adAccounts,
@@ -26,6 +27,16 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
   const query = await searchParams;
   const currentUser = await currentWorkspaceUser();
   if (!currentUser) redirect("/auth/sign-in?callbackUrl=/projects");
+  // traffb.online is one LOOQME dashboard. Preserve Google OAuth/sync statuses
+  // when returning from their redirects, but never show the old project grid.
+  if ((process.env.APP_URL ?? "").includes("traffb.online")) {
+    const params=new URLSearchParams();
+    for(const [key,value] of Object.entries(query)){
+      const v=Array.isArray(value)?value[0]:value;
+      if(v!==undefined)params.set(key,v);
+    }
+    redirect("/dashboard"+(params.size?"?"+params.toString():""));
+  }
 
   const { db, pool } = createDatabase();
   try {
@@ -42,6 +53,24 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
       .from(projects)
       .where(eq(projects.workspaceId, currentUser.workspaceId))
       .orderBy(asc(projects.archived), desc(projects.updatedAt), asc(projects.name));
+
+    const [looqmeAccount] = await db
+      .select({ id: adAccounts.id })
+      .from(adAccounts)
+      .where(and(
+        eq(adAccounts.workspaceId, currentUser.workspaceId),
+        eq(adAccounts.externalAccountId, LOOQME_META_ACCOUNT_ID)
+      ))
+      .limit(1);
+
+    const googleConnectionRows = await pool.query<{
+      customer_id: string; email: string; status: string;
+      last_sync_at: Date | null; last_error: string | null;
+    }>(
+      "SELECT customer_id,email,status,last_sync_at,last_error FROM google_ads_auth WHERE workspace_id=$1 AND customer_id=$2 LIMIT 1",
+      [currentUser.workspaceId,"8116290737"]
+    );
+    const googleConnection = googleConnectionRows.rows[0];
 
     const accountCountRows = await db
       .select({ projectId: projectAdAccounts.projectId, total: count() })
@@ -78,8 +107,17 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
       }
     }
 
-    const activeProjects = projectRows.filter((project) => !project.archived);
-    const archivedProjects = projectRows.filter((project) => project.archived);
+    // traffb.online is LOOQME's private reporting application, not the
+    // general Zvedeno admin project inventory. Never delete legacy data here.
+    const looqmeOnly = (process.env.APP_URL ?? "").includes("traffb.online");
+    const allowedDirections = new Set(["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"]);
+    const visibleProjects = looqmeOnly
+      ? projectRows.filter((project) => allowedDirections.has(project.slug))
+      : projectRows;
+    const directionOrder = ["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"];
+    const activeProjects = visibleProjects.filter((project) => !project.archived)
+      .sort((a,b) => directionOrder.indexOf(a.slug)-directionOrder.indexOf(b.slug));
+    const archivedProjects = visibleProjects.filter((project) => project.archived);
     const canManage = canManageWorkspace(currentUser);
     const error = single(query.error);
 
@@ -102,28 +140,74 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
         <main className="workspaceDashboard">
           <header className="workspaceDashboardHero">
             <div>
-              <div className="eyebrow">YOUR WORKSPACE</div>
-              <h1>Проєкти, джерела й звіти в одному кабінеті.</h1>
+              <div className="eyebrow">LOOQME · PERFORMANCE</div>
+              <h1>{looqmeOnly ? "GetBuzz · Hub · Reports · THINK" : "Проєкти, джерела й звіти в одному кабінеті."}</h1>
               <p>
-                Відкривай збережені проєкти, перемикайся між ними, керуй джерелами та створюй нові звіти без повторного підключення Meta.
+                Усі чотири напрями використовують один Meta-акаунт, але в кожному звіті бачиш лише свої кампанії, оголошення й креативи. Google Ads підключається окремо.
               </p>
             </div>
-            {canManage && (
+            {canManage && !looqmeOnly && (
               <Link className="primaryButton aiPrimary workspaceCreateProject" href={Number(inventory?.total ?? 0) > 0 ? "/setup/accounts" : "/setup"}>
                 {Number(inventory?.total ?? 0) > 0 ? "+ Новий проєкт" : "Підключити Meta"}
               </Link>
             )}
           </header>
 
+          {query.googleAds === "connected" && <div className="successNotice">Google Ads OAuth підключено. Тепер запусти імпорт рекламних кампаній та ключових слів.</div>}
+          {query.googleAds === "synced" && <div className="successNotice">Google Ads імпортовано: кампаній {single(query.googleCampaignRows)}, оголошень {single(query.googleAdRows)}, ключів {single(query.googleKeywordRows)}, запитів {single(query.googleSearchTermRows)}.</div>}
+          {query.error === "google_ads_access_pending" && <div className="errorNotice">Google Cloud ще не дозволив production API. Перевір Explorer access для проєкту zvedeno.</div>}
+          {query.error === "google_ads_sync_failed" && <div className="errorNotice">Імпорт Google Ads завершився помилкою. Перевір права користувача на акаунт 811-629-0737 та стан доступу API.</div>}
           {query.welcome === "1" && <div className="successNotice">Кабінет активовано. Тепер можна підключати Meta й створювати проєкти.</div>}
           {query.saved === "1" && <div className="successNotice">Налаштування проєкту збережено.</div>}
+          {query.looqme === "prepared" && <div className="successNotice">Чотири напрями LOOQME готові. Відкрий звіт і натисни «Оновити», щоб завантажити Meta з 01.11.2026.</div>}
+          {error === "looqme_account_missing" && <div className="errorNotice">Спочатку підключи Meta-кабінет LOOQME (112735379517842), після цього створимо чотири напрями.</div>}
           {error === "forbidden" && <div className="errorNotice">Для цієї дії потрібна роль owner або admin.</div>}
           {error === "project_not_found" && <div className="errorNotice">Проєкт не знайдений у твоєму workspace або він архівований.</div>}
-          {error && !["forbidden", "project_not_found"].includes(error) && <div className="errorNotice">Не вдалося завершити дію: {error}</div>}
+          {error && !["forbidden", "project_not_found", "looqme_account_missing","google_ads_access_pending","google_ads_sync_failed"].includes(error) && <div className="errorNotice">Не вдалося завершити дію: {error}</div>}
+
+          {canManage && !looqmeOnly && (
+            <section className="workspaceEmptyProject aiGlass">
+              <div className="eyebrow">LOOQME MIGRATION</div>
+              <h2>GetBuzz · LOOQME Hub · Reports · THINK</h2>
+              <p>Чотири окремі проєкти в одному робочому просторі. Meta-кабінет спільний, але кампанії, креативи й витрати розділені. Google Ads підключимо як окреме джерело, без змішування результатів.</p>
+              {looqmeAccount ? (
+                <form method="post" action="/api/projects/looqme-import">
+                  <button className="primaryButton aiPrimary" type="submit">Створити / перевірити 4 напрями LOOQME</button>
+                </form>
+              ) : (
+                <Link className="secondaryButton aiSecondary" href="/api/integrations/meta/connect">Авторизувати Facebook для LOOQME</Link>
+              )}
+            </section>
+          )}
+
+          {looqmeOnly && <section className="workspaceEmptyProject aiGlass">
+            <div className="eyebrow">GOOGLE ADS · 811-629-0737</div>
+            <h2>Підключення Google Ads</h2>
+            <p>{googleConnection
+              ? `Авторизовано: ${googleConnection.email}. ${googleConnection.last_sync_at
+                  ? "Останній імпорт: " + new Date(googleConnection.last_sync_at).toLocaleString("uk-UA")
+                  : "Дані ще не завантажувалися."}`
+              : "Google Ads API — окреме джерело. Потрібен OAuth-дозвіл Google Ads, не доступ до Google Sheets."}</p>
+            {googleConnection?.last_error && <p className="configNotice">{googleConnection.last_error}</p>}
+            {canManage && <div className="workspaceProjectActions">
+              <Link className="secondaryButton aiSecondary" href="/api/integrations/google-ads/connect">
+                {googleConnection ? "Повторно авторизувати Google Ads" : "Авторизувати Google Ads"}
+              </Link>
+              {googleConnection && <form method="post" action="/api/integrations/google-ads/sync">
+                <button type="submit" className="primaryButton aiPrimary">Імпортувати Google Ads</button>
+              </form>}
+            </div>}
+            {!googleConnection && <p style={{fontSize:12}}>
+              Один раз додай до Google Cloud → APIs & Services → Credentials → Web OAuth Client
+              у полі Authorized redirect URIs:
+              <code style={{display:"block",userSelect:"all",overflowWrap:"anywhere",marginTop:7}}>https://traffb.online/api/integrations/google-ads/callback</code>
+            </p>}
+            <small>Google Cloud: zvedeno · Customer ID: 811-629-0737 · Для виробничих даних необхідний схвалений Explorer access.</small>
+          </section>}
 
           <section className="workspaceSummaryGrid">
             <article><strong>{activeProjects.length}</strong><span>активних проєктів</span></article>
-            <article><strong>{Number(inventory?.total ?? 0)}</strong><span>доступних Meta-кабінетів</span></article>
+            <article><strong>{looqmeOnly ? Number(Boolean(looqmeAccount)) : Number(inventory?.total ?? 0)}</strong><span>підключених Meta-кабінетів LOOQME</span></article>
             <article><strong>{activeProjects.reduce((sum, project) => sum + (insightCounts.get(project.id) ?? 0), 0)}</strong><span>денних фактів у workspace</span></article>
           </section>
 

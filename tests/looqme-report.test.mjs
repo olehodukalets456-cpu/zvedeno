@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  formatMetric, metaResultRule, metaResultValue, metricValue, pivot, resolvePeriod, sortedChildren, kyivDate
+} from "../packages/reporting/src/looqme-report.ts";
+
+const base = {
+  date: "2026-11-30", source: "meta", account: "act_1", project: "GetBuzz", campaign: "GETBUZZ | reg",
+  adGroup: "A", creative: "Video_01.mp4", keyword: "", searchTerm: "", format: "Reels", image: null,
+  spend: 10, currency: "USD", spendUah: 415, impressions: 1000, clicks: 50,
+  results: 5, resultType: "Реєстрації", views3s: 300, thruplays: 100
+};
+
+test("Meta result follows the ad set's promoted object, like Ads Manager", () => {
+  const rule = metaResultRule("OFFSITE_CONVERSIONS", { custom_event_type: "COMPLETE_REGISTRATION" }, "looqme-hub");
+  assert.equal(rule.label, "Реєстрації");
+  assert.equal(metaResultValue({ "action.offsite_conversion.fb_pixel_complete_registration": 7 }, rule), 7);
+  // Meta omits zero actions: known result type with no key means 0, not unknown.
+  assert.equal(metaResultValue({}, rule), 0);
+  assert.equal(metaResultRule("OFFSITE_CONVERSIONS", { custom_conversion_id: "123" }, "x").keys[0], "action.offsite_conversion.custom.123");
+  assert.equal(metaResultRule("THRUPLAY", null, "looqme-think").label, "ThruPlay");
+  assert.equal(metaResultRule("REACH", null, "looqme-hub"), null);
+  assert.equal(metaResultRule(null, null, "looqme-getbuzz").label, "Реєстрації");
+});
+
+test("Same creative name on Meta and Google is one creative row", () => {
+  const google = { ...base, source: "google", creative: "video 01", currency: "UAH", spend: 200, spendUah: 200, resultType: "Конверсії Google", results: 2 };
+  const tree = pivot([base, google], ["creative"]);
+  assert.equal(tree.children.size, 1);
+  const node = [...tree.children.values()][0];
+  assert.equal(node.spendUah, 615);
+  // Different result types never add up into one number or CPA.
+  assert.equal(metricValue(node, "results"), null);
+  assert.equal(metricValue(node, "cpa"), null);
+  assert.equal(metricValue(node, "cpc"), 615 / 100);
+});
+
+test("Unconverted currency blocks unit costs instead of faking them", () => {
+  const tree = pivot([{ ...base, spendUah: null }], ["campaign"]);
+  assert.equal(metricValue(tree, "cpc"), null);
+  assert.match(formatMetric(tree, "spend"), /USD/);
+});
+
+test("Video rates use only video impressions", () => {
+  const image = { ...base, creative: "static", views3s: null, thruplays: null, impressions: 9000 };
+  const tree = pivot([base, image], []);
+  assert.equal(metricValue(tree, "hookRate"), 30);
+  assert.equal(metricValue(tree, "holdRate"), 100 / 3);
+});
+
+test("Periods are calendar days in Kyiv", () => {
+  assert.deepEqual(resolvePeriod("last7", "2026-12-02"), { preset: "last7", from: "2026-11-26", to: "2026-12-02" });
+  assert.deepEqual(resolvePeriod("last_month", "2026-12-02"), { preset: "last_month", from: "2026-11-01", to: "2026-11-30" });
+  assert.deepEqual(resolvePeriod("custom", "2026-12-02", "2026-11-20", "2026-11-10"), { preset: "custom", from: "2026-11-10", to: "2026-11-20" });
+  assert.equal(kyivDate(new Date("2026-12-01T22:30:00Z")), "2026-12-02");
+});
+
+test("Days sort newest first by default, by metric when clicked", () => {
+  const tree = pivot([base, { ...base, date: "2026-12-01", spendUah: 1 }, { ...base, date: "2026-11-15", spendUah: 999 }], ["date"]);
+  assert.deepEqual(sortedChildren(tree, "spend", "desc", false).map(n => n.label), ["2026-12-01", "2026-11-30", "2026-11-15"]);
+  assert.deepEqual(sortedChildren(tree, "spend", "desc", true).map(n => n.label), ["2026-11-15", "2026-11-30", "2026-12-01"]);
+});
+
+import { directionResult, eventLabel, googleEvents, leaves, metaEvents } from "../packages/reporting/src/looqme-report.ts";
+
+test("Meta events: one count per event, custom conversions named, other conversions kept", () => {
+  const events = metaEvents({
+    "action.offsite_conversion.fb_pixel_complete_registration": 4,
+    "action.omni_complete_registration": 4,
+    "action.offsite_conversion.custom.555": 9,
+    "action.offsite_conversion.custom.777": 2,
+    "action.offsite_conversion.fb_pixel_custom": 3,
+    "action.post_engagement": 100,
+    "action.link_click": 50
+  }, { "555": "THINK — Читач статті", "777": "Something else" });
+  assert.equal(events.registration, 4);           // pixel + omni are the same people
+  assert.equal(events.readers, 9);                // custom conversion mapped by its name
+  assert.equal(events["cc:777"], 2);
+  assert.equal(events["m:action.offsite_conversion.fb_pixel_custom"], 3);
+  assert.equal(events["m:action.post_engagement"], undefined); // engagement is not a conversion
+  assert.equal(eventLabel("cc:777", { "777": "Something else" }), "CC: Something else");
+});
+
+test("Google conversion actions map onto the same events", () => {
+  assert.deepEqual(googleEvents({ "GetBuzz - Start Trial": 3, "Sign-up": 2, "Call from ads": 1, "Zero": 0 }),
+    { trial: 3, registration: 2, "g:Call from ads": 1 });
+});
+
+test("Direction results follow the brief and the data", () => {
+  assert.deepEqual(directionResult("looqme-getbuzz", { registration: 10 }), { label: "Старт тріалу", ids: ["trial"] });
+  assert.deepEqual(directionResult("looqme-think", { landing: 40, view_content: 0 }), { label: "Перегляди лендингу", ids: ["landing"] });
+  assert.deepEqual(directionResult("looqme-think", { readers: 3, landing: 40 }), { label: "Читачі", ids: ["readers"] });
+  assert.deepEqual(directionResult("looqme-hub", { lead: 5 }), { label: "Ліди", ids: ["lead"] });
+  assert.deepEqual(directionResult("looqme-reports", { lead: 5, registration: 1 }), { label: "Реєстрації + Ліди", ids: ["registration", "lead"] });
+});
+
+test("Event columns and flat campaign → creative pairs", () => {
+  const a = { ...base, events: { trial: 2 } };
+  const b = { ...base, creative: "Other", events: { trial: 1, lead: 1 } };
+  const tree = pivot([a, b], ["campaign", "creative"]);
+  assert.equal(metricValue(tree, "ev:trial"), 3);
+  assert.equal(metricValue(tree, "ce:trial"), 830 / 3);
+  const rows = leaves(tree);
+  assert.deepEqual(rows.map((r) => r.path.map((n) => n.label).join(" → ")), ["GETBUZZ | reg → Video_01.mp4", "GETBUZZ | reg → Other"]);
+});

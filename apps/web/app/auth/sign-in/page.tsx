@@ -13,12 +13,12 @@ function single(value: string | string[] | undefined): string {
 
 function callbackValue(value: string | string[] | undefined): string {
   const raw = Array.isArray(value) ? value[0] : value;
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/projects";
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/dashboard";
   try {
     const parsed = new URL(raw, "https://zvedeno.local");
-    return parsed.origin === "https://zvedeno.local" ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/projects";
+    return parsed.origin === "https://zvedeno.local" ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/dashboard";
   } catch {
-    return "/projects";
+    return "/dashboard";
   }
 }
 
@@ -60,14 +60,21 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
         <section className="authLayout">
           <div className="authIntro">
             <div className="eyebrow">SECURE WORKSPACE</div>
-            <h1>Спочатку кабінет. Потім Meta. Потім проєкти й звіти.</h1>
+            <h1>Вхід у Zvedeno.</h1>
             <p>
-              Після входу ти потрапляєш у власний список проєктів. Звідти можна підключити Meta,
-              створити проєкт, вибрати рекламні кабінети, зібрати звіт і перемикатися між збереженими проєктами.
+              Аналітика LOOQME: кампанії, креативи, Meta та Google Ads в одному кабінеті.
+              Для першого входу достатньо підтвердити email кодом із листа.
             </p>
             {ownerNeedsActivation && (
               <div className="successNotice authInviteNotice">
                 Owner-доступ для <strong>{owner?.email}</strong> уже підготовлений. Задай свій пароль праворуч — це і буде твій кабінет.
+              </div>
+            )}
+            {error === "verify_email" && (
+              <div className="configNotice authInviteNotice">
+                Для доступу до рекламної статистики потрібно один раз підтвердити email.
+                Введи свою пошту у форму праворуч, натисни «Надіслати код» і введи код із листа.
+                Перевір також папку «Спам».
               </div>
             )}
             {error === "not_invited" && (
@@ -81,6 +88,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             initialEmail={initialEmail}
             initialMode={initialMode}
             ownerActivation={ownerNeedsActivation}
+            verificationRequired={error === "verify_email"}
           />
         </section>
       </main>

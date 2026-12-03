@@ -17,6 +17,8 @@ export type CurrentWorkspaceUser = {
 
 export type WorkspaceAccess =
   | { status: "anonymous" }
+  | { status: "auth_unavailable" }
+  | { status: "email_unverified"; email: string }
   | { status: "not_member"; email: string }
   | { status: "workspace_missing"; email: string }
   | { status: "allowed"; user: CurrentWorkspaceUser };
@@ -29,11 +31,40 @@ export function canEditReports(user: CurrentWorkspaceUser | null): boolean {
   return Boolean(user && user.role !== "viewer");
 }
 
+export type AuthSessionUser = {
+  email?: string | null;
+  emailVerified?: boolean | null;
+  name?: string | null;
+  image?: string | null;
+};
+
+/**
+ * Reads the Neon Auth session. A failing auth service is NOT the same as a
+ * signed-out user: transient upstream errors must never log people out.
+ */
 export async function currentWorkspaceAccess(): Promise<WorkspaceAccess> {
-  const { data: session } = await auth.getSession();
-  const authUser = session?.user;
+  let authUser: AuthSessionUser | undefined;
+  try {
+    const { data: session, error } = await auth.getSession();
+    if (error && (error.status === undefined || error.status >= 500 || error.status === 429)) {
+      return { status: "auth_unavailable" };
+    }
+    authUser = (session?.user ?? undefined) as AuthSessionUser | undefined;
+  } catch (error) {
+    console.error("Neon Auth getSession failed", error instanceof Error ? error.message : "unknown");
+    return { status: "auth_unavailable" };
+  }
+  return resolveWorkspaceAccess(authUser);
+}
+
+export async function resolveWorkspaceAccess(authUser: AuthSessionUser | null | undefined): Promise<WorkspaceAccess> {
   const email = authUser?.email?.trim().toLocaleLowerCase("en-US");
   if (!authUser || !email) return { status: "anonymous" };
+  // Neon Auth / Better Auth email verification is mandatory for private reports.
+  // Fail closed if the provider stops supplying the verified flag.
+  if ((authUser as { emailVerified?: boolean }).emailVerified !== true) {
+    return { status: "email_unverified", email };
+  }
 
   const fallbackName = email.split("@")[0] || "Zvedeno user";
   const { db, pool } = createDatabase();
