@@ -610,6 +610,10 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
       ? and(projectFilter, eq(projects.archived, false))
       : eq(projects.archived, false));
 
+    if (options.projectIds?.length) {
+      const order = new Map(options.projectIds.map((id, index) => [id, index]));
+      pairs.sort((a, b) => (order.get(a.projectId) ?? 0) - (order.get(b.projectId) ?? 0));
+    }
     summary.projects = new Set(pairs.map((pair) => pair.projectId)).size;
     summary.accounts = pairs.length;
     const fetchCache: FetchCache = new Map();
@@ -659,6 +663,9 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
       }
 
       try {
+        const started = Date.now();
+        const timings: Record<string, number> = {};
+        const mark = (label: string) => { timings[label] = Math.round((Date.now() - started) / 100) / 10; };
         const config = await loadRecipeConfig(db, pair.projectId);
         const direction = isLooqmeDirection(config.looqmeDirection) ? config.looqmeDirection : null;
         const today = options.dateTo ?? kyivToday();
@@ -865,10 +872,12 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           return entry;
         };
 
+        mark("campaigns_adsets");
         const adList = await collectWithFieldFallback<MetaAd>(
           fetchCache, client, `${account}/ads`, { limit: "500" },
           [HIRES_AD_FIELDS, ENRICHED_AD_FIELDS, BASIC_AD_FIELDS, MINIMAL_AD_FIELDS], "ads", warnings
         );
+        mark("ads_fetch");
         originals = await loadCreativeOriginals(client, account, adList, warnings);
         for (const ad of adList) {
           const campaignId = campaignMap.get(ad.campaign_id);
@@ -876,6 +885,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           if (!campaignId || !adSetId) continue;
           await saveAd(ad, campaignId, adSetId);
         }
+        mark("ads_saved");
         const adsReceived = adList.length;
 
         const insightsList = await collectWithFieldFallback<MetaInsight>(
@@ -894,6 +904,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           "insights", warnings
         );
 
+        mark("insights_fetch");
         const keptFactKeys: string[] = [];
         const unclassified = new Map<string, number>();
         let received = 0;
@@ -969,6 +980,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
             });
         }
 
+        mark("insights_saved");
         // Archived ads are missing from the default /ads list, so their previews
         // were never refreshed. One optional read; failures never fail the sync.
         try {
@@ -1002,6 +1014,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
         } catch (error) {
           warnings.push({ stage: "customconversions", attemptedFields: "id,name", error: errorMessage(error) });
         }
+        mark("archived_and_custom");
         const archivedPreviews = await archiveCreativeImages(
           pool, pair.workspaceId, Array.from(previews, ([assetId, url]) => ({ assetId, url }))
         );
@@ -1022,6 +1035,8 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           .where(keptFactKeys.length ? and(staleFilter, notInArray(dailyInsights.factKey, keptFactKeys)) : staleFilter)
           .returning({ id: dailyInsights.id });
 
+        mark("images_and_cleanup");
+        console.info("Meta sync timing", { projectId: pair.projectId, account: pair.externalAccountId, dateFrom, ads: adList.length, insights: insightsList.length, timings });
         const unclassifiedList = Array.from(unclassified.entries())
           .map(([campaign, spend]) => ({ campaign, spend: Math.round(spend * 100) / 100 }))
           .sort((a, b) => b.spend - a.spend);
@@ -1046,6 +1061,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               previews: archivedPreviews,
               customConversions,
               unclassified: unclassifiedList,
+              timings,
               warnings
             }
           })

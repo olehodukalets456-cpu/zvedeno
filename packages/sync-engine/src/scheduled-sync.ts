@@ -39,6 +39,7 @@ export async function runScheduledSyncCycle(options: ScheduledSyncOptions = {}):
   const { db, pool } = createDatabase();
   let rows: Array<{ projectId: string; slug: string; externalAccountId: string; config: Record<string, unknown> }> = [];
   let lastRuns: Array<{ projectId: string | null; lastSync: Date | string | null }> = [];
+  let lastFailures: Array<{ projectId: string | null; lastSync: Date | string | null }> = [];
 
   try {
     rows = await db
@@ -64,6 +65,15 @@ export async function runScheduledSyncCycle(options: ScheduledSyncOptions = {}):
       })
       .from(syncRuns)
       .where(and(eq(syncRuns.jobType, "meta_sync"), eq(syncRuns.status, "succeeded")))
+      .groupBy(syncRuns.projectId);
+
+    lastFailures = await db
+      .select({
+        projectId: syncRuns.projectId,
+        lastSync: max(syncRuns.finishedAt)
+      })
+      .from(syncRuns)
+      .where(and(eq(syncRuns.jobType, "meta_sync"), eq(syncRuns.status, "failed")))
       .groupBy(syncRuns.projectId);
   } finally {
     await pool.end();
@@ -103,6 +113,19 @@ export async function runScheduledSyncCycle(options: ScheduledSyncOptions = {}):
       return lastSync.getTime() <= now.getTime() - minutes * 60 * 1000;
     })
     .map(([projectId]) => projectId);
+
+  // A project whose latest run failed (e.g. an account Meta keeps answering
+  // "reduce the amount of data") must not eat the whole time budget every hour
+  // ahead of healthy projects: those go last.
+  const lastFailureByProject = new Map<string, number>();
+  for (const row of lastFailures) {
+    if (!row.projectId || !row.lastSync) continue;
+    const at = (row.lastSync instanceof Date ? row.lastSync : new Date(row.lastSync)).getTime();
+    if (Number.isFinite(at)) lastFailureByProject.set(row.projectId, at);
+  }
+  const failing = (projectId: string) =>
+    (lastFailureByProject.get(projectId) ?? 0) > (lastSyncByProject.get(projectId)?.getTime() ?? 0);
+  dueProjectIds.sort((a, b) => Number(failing(a)) - Number(failing(b)));
 
   const summary: ScheduledSyncSummary = {
     dueProjects: dueProjectIds.length,
