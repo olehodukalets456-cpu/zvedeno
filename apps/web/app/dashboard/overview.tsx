@@ -1,0 +1,104 @@
+/** "Огляд": KPI cards per direction (vs the previous period of the same length) and daily charts. */
+
+export type Kpi = {
+  name: string;
+  resultLabel: string;
+  spend: number;
+  results: number | null;
+  impressions: number;
+  clicks: number;
+  prev: { spend: number; results: number | null; impressions: number; clicks: number };
+};
+
+export type DayPoint = { date: string; spend: number; results: number | null };
+
+const n0 = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 0 });
+const n2 = new Intl.NumberFormat("uk-UA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (value: number | null) => value === null ? "—" : n0.format(value) + " ₴";
+const moneyExact = (value: number | null) => value === null ? "—" : n2.format(value) + " ₴";
+const ratio = (a: number | null, b: number | null) => a === null || b === null || !b ? null : a / b;
+
+function Delta({ now, before, lowerIsBetter = false }: { now: number | null; before: number | null; lowerIsBetter?: boolean }) {
+  if (now === null || before === null || before === 0) return <span className="ovDelta ovFlat">—</span>;
+  const change = (now - before) / before * 100;
+  if (Math.abs(change) < 0.5) return <span className="ovDelta ovFlat">≈ 0%</span>;
+  const good = lowerIsBetter ? change < 0 : change > 0;
+  return <span className={"ovDelta " + (good ? "ovGood" : "ovBad")} title="Порівняно з попереднім періодом такої ж довжини">
+    {change > 0 ? "▲" : "▼"} {n0.format(Math.abs(change))}%
+  </span>;
+}
+
+function Card({ kpi }: { kpi: Kpi }) {
+  const cpa = ratio(kpi.spend, kpi.results), prevCpa = ratio(kpi.prev.spend, kpi.prev.results);
+  const ctr = ratio(kpi.clicks * 100, kpi.impressions), prevCtr = ratio(kpi.prev.clicks * 100, kpi.prev.impressions);
+  return <section className="ovCard">
+    <header><strong>{kpi.name}</strong><span>{kpi.resultLabel}</span></header>
+    <div className="ovMain">
+      <div><small>Витрати</small><b>{money(kpi.spend)}</b><Delta now={kpi.spend} before={kpi.prev.spend} /></div>
+      <div><small>Результати</small><b>{kpi.results === null ? "—" : n0.format(kpi.results)}</b><Delta now={kpi.results} before={kpi.prev.results} /></div>
+      <div><small>Ціна результату</small><b>{moneyExact(cpa)}</b><Delta now={cpa} before={prevCpa} lowerIsBetter /></div>
+    </div>
+    <div className="ovSub">
+      <span>Покази {n0.format(kpi.impressions)}</span>
+      <span>Кліки {n0.format(kpi.clicks)}</span>
+      <span>CTR {ctr === null ? "—" : n2.format(ctr) + "%"} <Delta now={ctr} before={prevCtr} /></span>
+    </div>
+  </section>;
+}
+
+/** Single-series daily bar chart (one measure per chart: never two y-scales). */
+function DailyBars({ title, points, format, color }: {
+  title: string; points: Array<{ date: string; value: number | null }>; format: (v: number) => string; color: string;
+}) {
+  const W = 760, H = 170, left = 56, right = 8, top = 12, bottom = 24;
+  const max = Math.max(0, ...points.map((p) => p.value ?? 0));
+  const scaleMax = max > 0 ? niceMax(max) : 1;
+  const step = (W - left - right) / Math.max(points.length, 1);
+  const barW = Math.max(2, Math.min(28, step * 0.62));
+  const y = (v: number) => top + (H - top - bottom) * (1 - v / scaleMax);
+  const labelEvery = Math.ceil(points.length / 10);
+  return <figure className="ovChart">
+    <figcaption>{title}</figcaption>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
+      {[0, 0.5, 1].map((t) => <g key={t}>
+        <line x1={left} x2={W - right} y1={y(scaleMax * t)} y2={y(scaleMax * t)} className="ovGrid" />
+        <text x={left - 6} y={y(scaleMax * t) + 4} textAnchor="end" className="ovAxis">{format(scaleMax * t)}</text>
+      </g>)}
+      {points.map((p, i) => {
+        const x = left + i * step + (step - barW) / 2;
+        const v = p.value ?? 0;
+        const h = Math.max(0, y(0) - y(v));
+        const r = Math.min(4, barW / 2, h);
+        const label = p.date.slice(8, 10) + "." + p.date.slice(5, 7);
+        return <g key={p.date} className="ovBar">
+          <title>{label + ": " + (p.value === null ? "—" : format(v))}</title>
+          <rect x={left + i * step} y={top} width={step} height={H - top - bottom} className="ovHit" />
+          {h > 0 && <path fill={color} d={`M${x},${y(0)} V${y(v) + r} Q${x},${y(v)} ${x + r},${y(v)} H${x + barW - r} Q${x + barW},${y(v)} ${x + barW},${y(v) + r} V${y(0)} Z`} />}
+          {i % labelEvery === 0 && <text x={x + barW / 2} y={H - 6} textAnchor="middle" className="ovAxis">{label}</text>}
+        </g>;
+      })}
+      <line x1={left} x2={W - right} y1={y(0)} y2={y(0)} className="ovBase" />
+    </svg>
+  </figure>;
+}
+
+function niceMax(value: number): number {
+  const power = 10 ** Math.floor(Math.log10(value));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * power >= value) return m * power;
+  return 10 * power;
+}
+
+export function Overview({ kpis, days, resultsComparable, resultLabel }: {
+  kpis: Kpi[]; days: DayPoint[]; resultsComparable: boolean; resultLabel: string;
+}) {
+  const compact = (v: number) => v >= 1000 ? n0.format(Math.round(v / 100) / 10) + "k" : n0.format(v);
+  return <div className="ovWrap">
+    <div className="ovCards">{kpis.map((kpi) => <Card key={kpi.name} kpi={kpi} />)}</div>
+    <div className="ovCharts">
+      <DailyBars title="Витрати по днях, ₴" points={days.map((d) => ({ date: d.date, value: d.spend }))} format={compact} color="#3ecf8e" />
+      {resultsComparable
+        ? <DailyBars title={"Результати по днях · " + resultLabel} points={days.map((d) => ({ date: d.date, value: d.results }))} format={compact} color="#5b9bff" />
+        : <figure className="ovChart ovChartEmpty"><figcaption>Результати по днях</figcaption><p>У вибраних напрямів різні результати — обери один напрям, щоб побачити графік.</p></figure>}
+    </div>
+  </div>;
+}

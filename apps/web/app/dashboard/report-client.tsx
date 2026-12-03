@@ -110,3 +110,28 @@ export function CopyLinkButton({ url }: { url: string }) {
   }
   return <button type="button" className="ktBtn ktBtnAccent" onClick={copy}>Копіювати</button>;
 }
+
+/** Keitaro-style "+ Фільтр": field / operator / value, appended to the current URL. */
+export function FilterAdd({ fields, ops }: { fields: Array<{ id: string; label: string }>; ops: Array<{ id: string; label: string }> }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const form = new FormData(event.currentTarget);
+    const value = String(form.get("value") ?? "").trim();
+    if (!value) return;
+    const params = new URLSearchParams(window.location.search);
+    params.append("f", form.get("field") + ":" + form.get("op") + ":" + value);
+    params.delete("v");
+    window.location.assign(window.location.pathname + "?" + params.toString());
+  }
+  return <details ref={ref} className="ktPop ktFilterAdd">
+    <summary>+ Фільтр</summary>
+    <form className="ktPopMenu ktFilterForm" onSubmit={submit} onChange={(event) => event.stopPropagation()}>
+      <select name="field" aria-label="Поле">{fields.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select>
+      <select name="op" aria-label="Умова">{ops.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
+      <input name="value" placeholder="Значення, напр. Shorts" autoComplete="off" required />
+      <button type="submit" className="ktBtn ktBtnAccent">Додати</button>
+    </form>
+  </details>;
+}

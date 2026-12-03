@@ -163,3 +163,73 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktColsEvent input { accent-color: var(--kt-accent); }
 .ktColsEmpty { padding: 4px 6px; color: var(--kt-muted); }
 .ktSrcMG { background: linear-gradient(90deg, var(--kt-meta) 50%, var(--kt-google) 50%); width: 22px; }
+
+/* saved dashboards in the tab row */
+.ktTabOverview { font-weight: 700; }
+.ktTabsSep { margin: 0 4px 0 14px; padding-left: 12px; border-left: 1px solid var(--kt-line-2); color: var(--kt-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.ktViewTab { display: inline-flex; align-items: center; gap: 2px; padding-right: 4px; }
+.ktViewTab a { color: inherit; }
+.ktViewDelete { display: inline; margin: 0; }
+.ktViewDelete button { background: none; border: 0; color: var(--kt-muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 3px; opacity: .55; }
+.ktViewTab:hover .ktViewDelete button { opacity: 1; }
+.ktViewDelete button:hover { color: #e5675a; }
+
+/* small popovers (save dashboard, add filter) */
+.ktPop { position: relative; }
+.ktPop summary { list-style: none; display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px dashed var(--kt-line-2); border-radius: 4px; color: var(--kt-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
+.ktPop summary::-webkit-details-marker { display: none; }
+.ktPop[open] summary { border-style: solid; border-color: var(--kt-accent); }
+.ktPopMenu { position: absolute; left: 0; top: 32px; z-index: 30; padding: 10px; background: var(--kt-panel-2); border: 1px solid var(--kt-line-2); border-radius: 6px; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+.ktSaveView .ktPopMenu { left: auto; right: 0; }
+.ktFilterForm { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.ktFilterForm select, .ktFilterForm input { height: 28px; background: var(--kt-bg); color: var(--kt-text); border: 1px solid var(--kt-line-2); border-radius: 4px; padding: 0 8px; font-size: 12px; outline: none; }
+.ktFilterForm input { width: 240px; }
+.ktFilterForm .ktBtn { margin-left: 0; }
+
+/* groupings: numbered levels with explicit selects */
+.ktGroupSel { display: inline-flex; align-items: center; height: 28px; border: 1px solid rgba(62,207,142,.4); border-radius: 4px; background: var(--kt-accent-bg); overflow: hidden; }
+.ktGroupSel small { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 100%; background: rgba(62,207,142,.22); color: var(--kt-accent); font-weight: 800; font-size: 11px; }
+.ktFilters .ktGroupSel select { height: 26px; border: 0; border-radius: 0; background: transparent; font-weight: 600; color: var(--kt-text); padding-right: 4px; }
+.ktGroupAdd { border-style: dashed; border-color: var(--kt-line-2); background: transparent; }
+.ktGroupAdd small { background: transparent; color: var(--kt-muted); }
+.ktFilters .ktGroupAdd select { color: var(--kt-accent); font-weight: 500; }
+.ktSwap { color: var(--kt-muted) !important; font-size: 14px; padding: 0 2px; }
+.ktSwap:hover { color: var(--kt-accent) !important; }
+
+/* filter row */
+.ktFilterRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px 8px; background: var(--kt-panel); border-bottom: 1px solid var(--kt-line); }
+.ktFilterRow .ktGroupLabel { margin: 0 4px 0 0; }
+.ktFilterChip { border-radius: 4px; background: rgba(91,155,255,.12); border-color: rgba(91,155,255,.4); }
+.ktClear { color: var(--kt-muted) !important; font-size: 12px; margin-left: 4px; }
+.ktClear:hover { color: var(--kt-text) !important; }
+.ktColsHint { padding: 6px; margin-bottom: 4px; color: var(--kt-muted); font-size: 11px; line-height: 1.4; border-bottom: 1px solid var(--kt-line); }
+.ktColsHint b { color: var(--kt-text); }
+.ktColsEvent.isEmpty span { color: #6c7380; }
+
+/* overview dashboard */
+.ovWrap { margin: 10px 12px 0; }
+.ovCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.ovCard { padding: 12px 14px; background: var(--kt-panel); border: 1px solid var(--kt-line); border-radius: 6px; }
+.ovCard header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.ovCard header strong { color: #fff; font-size: 14px; }
+.ovCard header span { color: var(--kt-muted); font-size: 11px; text-align: right; }
+.ovMain { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ovMain div { display: flex; flex-direction: column; gap: 2px; }
+.ovMain small { color: var(--kt-muted); font-size: 11px; }
+.ovMain b { color: #fff; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ovSub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--kt-line); color: var(--kt-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ovDelta { font-size: 11px; font-weight: 600; }
+.ovGood { color: var(--kt-accent); }
+.ovBad { color: #e5675a; }
+.ovFlat { color: var(--kt-muted); }
+.ovCharts { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 10px; margin-top: 10px; }
+.ovChart { margin: 0; padding: 10px 12px 6px; background: var(--kt-panel); border: 1px solid var(--kt-line); border-radius: 6px; }
+.ovChart figcaption { color: var(--kt-text); font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.ovChart svg { display: block; width: 100%; height: auto; }
+.ovChartEmpty p { color: var(--kt-muted); font-size: 12px; margin: 30px 0; text-align: center; }
+.ovGrid { stroke: var(--kt-line); stroke-width: 1; }
+.ovBase { stroke: var(--kt-line-2); stroke-width: 1; }
+.ovAxis { fill: var(--kt-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.ovHit { fill: transparent; }
+.ovBar:hover .ovHit { fill: rgba(255,255,255,.04); }
+.ovBar:hover path { filter: brightness(1.15); }

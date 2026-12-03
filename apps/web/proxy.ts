@@ -112,6 +112,7 @@ export default async function proxy(request: NextRequest) {
     (pathname === "/api/projects" && isMutation) ||
     (pathname.startsWith("/api/projects/") && pathname.endsWith("/sync")) ||
     pathname.startsWith("/api/projects/looqme-import") ||
+    pathname.startsWith("/api/projects/cleanup-non-looqme") ||
     pathname.includes("/settings");
 
   if (isAdminOnly && !canManageWorkspace(access.user)) return forbiddenResponse(request);

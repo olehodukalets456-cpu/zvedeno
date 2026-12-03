@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   formatMetric, metaResultRule, metaResultValue, metricValue, pivot, resolvePeriod, sortedChildren, kyivDate
 } from "../packages/reporting/src/looqme-report.ts";
+import * as R from "../packages/reporting/src/looqme-report.ts";
 
 const base = {
   date: "2026-11-30", source: "meta", account: "act_1", project: "GetBuzz", campaign: "GETBUZZ | reg",
@@ -143,4 +144,16 @@ test("StartTrial from the 'conversions' field and Ads Manager 'results' are reco
 test("Ads Manager results win over broader action/conversion counts", () => {
   const events = metaEvents({ "conversion.start_trial_total": 10, "action.offsite_conversion.fb_pixel_start_trial": 10, "result.offsite_conversion.fb_pixel_start_trial": 2 });
   assert.equal(events.trial, 2);
+});
+
+test("filters: field/operator/value like Keitaro", () => {
+  const fact = { date: "2026-12-01", source: "google", account: "", project: "THINK", campaign: "THINK | YT | Випуск 04 | Shorts", adGroup: "—", creative: "A", keyword: "", searchTerm: "", format: "YouTube Shorts", image: null, spendUah: 1, spend: 1, currency: "UAH", impressions: 1, clicks: 0, results: 0, resultType: "—", views3s: null, thruplays: null };
+  const parse = (s) => R.parseFilter(s);
+  assert.equal(parse("nope:has:x"), null);
+  assert.equal(parse("campaign:has:"), null);
+  assert.ok(R.matchesFilters(fact, [parse("campaign:has:shorts")]));
+  assert.ok(!R.matchesFilters(fact, [parse("campaign:not:випуск 04")]));
+  assert.ok(R.matchesFilters(fact, [parse("source:eq:google ads"), parse("project:neq:reports")]));
+  assert.equal(R.filterToParam(parse("format:eq:YouTube Shorts")), "format:eq:YouTube Shorts");
+  assert.deepEqual(R.dateRange("2026-11-29", "2026-12-02"), ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]);
 });

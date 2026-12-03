@@ -557,3 +557,49 @@ export function videoFormat(source: Channel, campaign: string, creative: string,
   if (googleType && /SEARCH/.test(googleType)) return "Пошук";
   return googleType ? googleType.replaceAll("_", " ").toLowerCase() : "Google (інше)";
 }
+
+/* ───────────── Filters (Keitaro-style "field / operator / value") ───────────── */
+
+export type FilterField = "campaign" | "adGroup" | "creative" | "keyword" | "searchTerm" | "format" | "source" | "project";
+export type FilterOp = "has" | "not" | "eq" | "neq";
+export type ReportFilter = { field: FilterField; op: FilterOp; value: string };
+
+export const FILTER_FIELDS: FilterField[] = ["campaign", "adGroup", "creative", "format", "source", "project", "keyword", "searchTerm"];
+export const FILTER_OPS: Array<{ id: FilterOp; label: string }> = [
+  { id: "has", label: "містить" },
+  { id: "not", label: "не містить" },
+  { id: "eq", label: "дорівнює" },
+  { id: "neq", label: "не дорівнює" }
+];
+
+/** "campaign:has:shorts" → filter; anything malformed is ignored. */
+export function parseFilter(raw: string): ReportFilter | null {
+  const match = raw.match(/^([a-zA-Z]+):(has|not|eq|neq):(.{1,200})$/s);
+  if (!match || !(FILTER_FIELDS as string[]).includes(match[1]!)) return null;
+  const value = match[3]!.trim();
+  return value ? { field: match[1] as FilterField, op: match[2] as FilterOp, value } : null;
+}
+
+export function filterToParam(filter: ReportFilter): string {
+  return filter.field + ":" + filter.op + ":" + filter.value;
+}
+
+export function matchesFilters(fact: Fact, filters: ReportFilter[]): boolean {
+  return filters.every((filter) => {
+    const actual = dimLabel(fact, filter.field).toLocaleLowerCase("uk-UA");
+    const wanted = filter.value.toLocaleLowerCase("uk-UA");
+    switch (filter.op) {
+      case "has": return actual.includes(wanted);
+      case "not": return !actual.includes(wanted);
+      case "eq": return actual === wanted;
+      case "neq": return actual !== wanted;
+    }
+  });
+}
+
+/** Days in [from, to], inclusive. */
+export function dateRange(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let day = from; day <= to && out.length < 400; day = shiftDate(day, 1)) out.push(day);
+  return out;
+}

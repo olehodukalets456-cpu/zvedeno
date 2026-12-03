@@ -1,18 +1,21 @@
 import Link from "next/link";
-import { Suspense, type ReactNode } from "react";
+import { Fragment, Suspense, type ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
-  DEFAULT_METRICS, DIM_LABELS, METRICS, PRESETS, VIDEO_METRICS,
-  directionResult, rowResult, eventLabel, formatMetric, googleEvents, kyivDate, leaves, metaEvents, metricValue,
-  optionalNumber, pivot, resolvePeriod, resultBreakdown, sortedChildren, videoFormat,
+  DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
+  dateRange, directionResult, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, shiftDate,
+  sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
 } from "@zvedeno/reporting/looqme-report";
 import { canManageWorkspace, currentWorkspaceAccess, type CurrentWorkspaceUser } from "../../../lib/auth/workspace-user";
 import { loadUahRates } from "../../../lib/fx";
 import { SignOutButton } from "../../components/sign-out-button";
 import { DirectionSwitcher } from "../../dashboard/direction-switcher";
-import { AutoSubmitForm, TreeController } from "../../dashboard/report-client";
+import { AutoSubmitForm, FilterAdd, TreeController } from "../../dashboard/report-client";
+import { Overview, type DayPoint, type Kpi } from "../../dashboard/overview";
+import { listReportViews, type ReportView } from "../../../lib/report-views";
 import "../../dashboard/report.css";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +33,8 @@ const GROUP_PARAMS = ["group1", "group2", "group3", "group4"] as const;
 // "account" is not offered: LOOQME has exactly one Meta and one Google account.
 const GROUPABLE: Dim[] = ["campaign", "adGroup", "creative", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"];
 
-const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean }> = [
+const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean; overview?: boolean }> = [
+  { id: "overview", label: "Огляд", dims: ["project"], overview: true },
   { id: "campaigns", label: "Кампанії", dims: ["campaign"] },
   { id: "adgroups", label: "Групи", dims: ["adGroup"] },
   { id: "creatives", label: "Креативи", dims: ["creative"] },
@@ -43,7 +47,7 @@ const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean;
   { id: "video", label: "Відео", dims: ["creative"], video: true }
 ];
 const LEGACY_REPORT: Record<string, string> = {
-  overview: "campaigns", campaign: "campaigns", adgroup: "adgroups", creative: "creatives", day: "days", month: "months"
+  campaign: "campaigns", adgroup: "adgroups", creative: "creatives", day: "days", month: "months"
 };
 
 function all(value: string | string[] | undefined): string[] {
@@ -162,12 +166,18 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const isDim = (x: string): x is Dim => (GROUPABLE as string[]).includes(x);
     const customDims = [...GROUP_PARAMS.map((name) => single(query[name])), single(query.addGroup)]
       .filter(isDim).filter((x, i, arr) => arr.indexOf(x) === i).slice(0, MAX_GROUPS);
-    const dims: Dim[] = customDims.length ? customDims : [...report.dims];
+    // Overview of one direction is most useful by campaign; of several — by direction.
+    const presetDims: Dim[] = report.overview && selected.length === 1 ? ["campaign"] : [...report.dims];
+    const dims: Dim[] = customDims.length ? customDims : presetDims;
+    const filters = all(query.f).map(parseFilter).filter((f): f is NonNullable<typeof f> => f !== null).slice(0, 12);
     const view: "flat" | "tree" = single(query.view) === "tree" ? "tree" : "flat";
     const googleOnly = dims.some((d) => GOOGLE_ONLY.includes(d));
     const requestedSource = single(query.source);
     const source = googleOnly ? "google" : requestedSource === "meta" || requestedSource === "google" ? requestedSource : "all";
     const period = resolvePeriod(single(query.range) || "last7", kyivDate(), single(query.from), single(query.to));
+    // Overview compares with the previous period of the same length.
+    const periodDays = dateRange(period.from, period.to);
+    const queryFrom = report.overview ? shiftDate(period.from, -periodDays.length) : period.from;
     const chosen = all(query.cols).filter((c) => METRICS.some((m) => m.key === c) || isEventColumn(c)) as ColumnKey[];
     // THINK is judged by new subscribers on each platform and their price.
     const THINK_COLUMNS: ColumnKey[] = ["spend", "impressions", "clicks", "ctr", "cpm",
@@ -217,7 +227,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           JOIN ad_accounts aa ON aa.id = d.ad_account_id
           JOIN projects p ON p.id = d.project_id AND p.workspace_id = $4::uuid
           WHERE d.project_id = ANY($1::uuid[]) AND d.insight_date BETWEEN $2::date AND $3::date`,
-        [selectedIds, period.from, period.to, workspaceId]);
+        [selectedIds, queryFrom, period.to, workspaceId]);
       for (const item of meta.rows) {
         const m = item.metrics || {};
         const campaign = item.campaign || "Без назви";
@@ -263,7 +273,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
             g.raw->'conv' AS conv, spend::float8 AS spend, impressions::float8 AS impressions, clicks::float8 AS clicks
           FROM google_ads_daily_facts g JOIN projects p ON p.id = g.project_id AND p.workspace_id = $5::uuid
           WHERE g.project_id = ANY($1::uuid[]) AND g.grain = $2 AND g.report_date BETWEEN $3::date AND $4::date`,
-        [selectedIds, grain, period.from, period.to, workspaceId]);
+        [selectedIds, grain, queryFrom, period.to, workspaceId]);
       for (const item of google.rows) {
         const creative = item.creative_name || item.ad_name || item.campaign_name;
         rows.push({
@@ -281,6 +291,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     // ── Results: one definition per direction, chosen from the events present ──
     const totalsBySlug = new Map<string, Record<string, number>>();
     for (const row of rows) {
+      if (row.date < period.from) continue;
       const totals = totalsBySlug.get(row.slug) ?? {};
       for (const [id, value] of Object.entries(row.events)) totals[id] = (totals[id] ?? 0) + value;
       totalsBySlug.set(row.slug, totals);
@@ -288,8 +299,8 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const resultBySlug = new Map(selected.map((p) => [p.slug, directionResult(p.slug, totalsBySlug.get(p.slug) ?? {})]));
 
     // ── Currency: everything in UAH at the NBU rate of the spend date ──
-    const fx = await loadUahRates(pool, [...rows.map((r) => r.currency), "USD"], period.from, period.to);
-    const facts: Fact[] = rows
+    const fx = await loadUahRates(pool, [...rows.map((r) => r.currency), "USD"], queryFrom, period.to);
+    const allFacts: Fact[] = rows
       .filter((r) => !report.video || r.views3s !== null || /YouTube/.test(r.format))
       .filter((r) => !search || [r.campaign, r.adGroup, r.creative, r.keyword, r.searchTerm]
         .some((x) => x.toLocaleLowerCase("uk-UA").includes(search)))
@@ -301,13 +312,25 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           results: result ? rowResult(result, r.events) : null,
           resultType: result?.label ?? "—"
         };
-      });
+      })
+      .filter((f) => matchesFilters(f, filters));
+    const facts = allFacts.filter((f) => f.date >= period.from);
+    const prevFacts = allFacts.filter((f) => f.date < period.from);
     const tree = pivot(facts, dims);
     const usdToday = fx.rate("USD", period.to);
-    const activeEvents = Array.from(tree.events.entries()).filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
+    // Every known conversion is always offered (e.g. subscribers for a lead campaign), plus any other event with data.
+    const canonicalIds = new Set(EVENTS.map((e) => e.id));
+    const conversionList: Array<[string, number]> = [
+      ...EVENTS.map((e) => [e.id, tree.events.get(e.id) ?? 0] as [string, number]),
+      ...Array.from(tree.events.entries()).filter(([id, value]) => !canonicalIds.has(id) && value > 0).sort((a, b) => b[1] - a[1])
+    ];
+    const resultLabels = Array.from(new Set(selected.map((p) => resultBySlug.get(p.slug)?.label ?? "—")));
+    const resultLabel = resultLabels.length === 1 ? resultLabels[0]! : null;
     const COST_LABELS: Record<string, string> = { ig_follows: "Ціна підписника IG", yt_subscribers: "Ціна підписника YT", ig_profile_visit: "Ціна відвідування" };
     const columnLabel = (key: ColumnKey) => key.startsWith("ev:") ? eventLabel(key.slice(3), customNames)
       : key.startsWith("ce:") ? COST_LABELS[key.slice(3)] ?? "Ціна: " + eventLabel(key.slice(3), customNames)
+      : key === "results" && resultLabel ? resultLabel
+      : key === "cpa" && resultLabel ? "Ціна результату"
       : METRICS.find((m) => m.key === key)!.label;
     const columnHint = (key: ColumnKey) => key.startsWith("ev:") ? "Кількість подій"
       : key.startsWith("ce:") ? "Витрати платформи, яка дає цю подію (Meta для Instagram, Google для YouTube) / кількість подій"
@@ -347,6 +370,42 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const arrow = (active: boolean) => active ? (order === "asc" ? " ▲" : " ▼") : "";
     const definitions = selected.map((p) => [p.name, resultBySlug.get(p.slug)?.label ?? "—"] as const);
 
+    // ── Overview: KPI per direction vs the previous period, daily charts ──
+    let overview: ReactNode = null;
+    if (report.overview) {
+      const byProject = pivot(facts, ["project"]), prevByProject = pivot(prevFacts, ["project"]);
+      const find = (root: Node, name: string) => Array.from(root.children.values()).find((n) => n.label === name);
+      const kpis: Kpi[] = selected.map((p) => {
+        const cur = find(byProject, p.name), prev = find(prevByProject, p.name);
+        return {
+          name: p.name, resultLabel: resultBySlug.get(p.slug)?.label ?? "—",
+          spend: cur?.spendUah ?? 0, results: cur ? metricValue(cur, "results") : 0,
+          impressions: cur?.impressions ?? 0, clicks: cur?.clicks ?? 0,
+          prev: {
+            spend: prev?.spendUah ?? 0, results: prev ? metricValue(prev, "results") : 0,
+            impressions: prev?.impressions ?? 0, clicks: prev?.clicks ?? 0
+          }
+        };
+      });
+      const byDay = pivot(facts, ["date"]);
+      const dayNodes = new Map(Array.from(byDay.children.values()).map((n) => [n.label, n]));
+      const days: DayPoint[] = periodDays.map((date) => {
+        const node = dayNodes.get(date);
+        return { date, spend: node?.spendUah ?? 0, results: node ? metricValue(node, "results") : 0 };
+      });
+      overview = <Overview kpis={kpis} days={days} resultsComparable={resultLabel !== null} resultLabel={resultLabel ?? ""} />;
+    }
+
+    // ── Saved custom dashboards (named report configurations) ──
+    const views: ReportView[] = share ? [] : await listReportViews(pool, workspaceId).catch((error) => {
+      console.error("Saved dashboards unavailable", error instanceof Error ? error.message : "unknown");
+      return [];
+    });
+    const activeView = single(query.v);
+    const currentQuery = new URLSearchParams(Object.entries(query).flatMap(([key, value]) => all(value).map((item) => [key, item] as [string, string]))).toString();
+    const canEdit = !!user && user.role !== "viewer";
+    const swapGroups = (a: number, b: number) => hrefWith(base, query, groupPatch(dims.map((x, j) => j === a ? dims[b]! : j === b ? dims[a]! : x)));
+
     return <main className="kt">
       {share && <>
         <header className="ktTop">
@@ -376,9 +435,27 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
       </>}
 
       <nav className="ktTabs" aria-label="Звіти">
-        {REPORTS.map((tab) => <Link key={tab.id} className={"ktTab" + (tab.id === report.id && dims.join() === tab.dims.join() ? " isActive" : "")}
-          href={hrefWith(base, query, { report: tab.id, ...groupPatch([]), view: null, ...(tab.google ? { source: "google" } : report.google ? { source: null } : {}),
+        {REPORTS.map((tab) => <Link key={tab.id} className={"ktTab" + (!activeView && tab.id === report.id && (tab.overview || dims.join() === tab.dims.join()) ? " isActive" : "") + (tab.overview ? " ktTabOverview" : "")}
+          href={hrefWith(base, query, { report: tab.id, ...groupPatch([]), view: null, v: null, f: null, ...(tab.google ? { source: "google" } : report.google ? { source: null } : {}),
             ...(tab.video || report.video ? { cols: null } : {}) })}>{tab.label}</Link>)}
+        {!share && (views.length > 0 || canEdit) && <span className="ktTabsSep">Мої дашборди</span>}
+        {views.map((item) => <span key={item.id} className={"ktTab ktViewTab" + (activeView === item.id ? " isActive" : "")}>
+          <Link href={base + "?" + item.query + (item.query ? "&" : "") + "v=" + item.id}>★ {item.name}</Link>
+          {canEdit && <form action="/api/dashboard/views" method="post" className="ktViewDelete">
+            <input type="hidden" name="action" value="delete" />
+            <input type="hidden" name="id" value={item.id} />
+            <input type="hidden" name="query" value={currentQuery} />
+            <button type="submit" title={"Видалити дашборд «" + item.name + "»"}>×</button>
+          </form>}
+        </span>)}
+        {canEdit && <details className="ktPop ktSaveView">
+          <summary title="Зберегти поточні напрями, період, групування, фільтри й колонки як окремий дашборд">＋ Зберегти</summary>
+          <form action="/api/dashboard/views" method="post" className="ktPopMenu ktFilterForm">
+            <input type="hidden" name="query" value={currentQuery} />
+            <input name="name" placeholder="Назва, напр. Reports · кампанії × креативи" maxLength={60} required autoComplete="off" />
+            <button type="submit" className="ktBtn ktBtnAccent">Зберегти дашборд</button>
+          </form>
+        </details>}
         <span className="ktTabsSpacer" />
         {canManage && <form action="/api/dashboard/sync-meta" method="post">
           <input type="hidden" name="projects" value={selectedSlugs.join(",")} />
@@ -395,7 +472,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
       <AutoSubmitForm key={formKey} className="ktFilters">
         {unified && <input type="hidden" name="projects" value={selectedSlugs.join(",")} />}
         <input type="hidden" name="report" value={report.id} />
-        {dims.map((d, i) => <input key={i} type="hidden" name={GROUP_PARAMS[i]} value={d} />)}
+        {filters.map((f, i) => <input key={"f" + i} type="hidden" name="f" value={filterToParam(f)} />)}
         {dims.length > 1 && <input type="hidden" name="view" value={view} />}
         {explicitSort && <input type="hidden" name="sort" value={sortParam} />}
         {explicitSort && <input type="hidden" name="order" value={order} />}
@@ -413,15 +490,21 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         {googleOnly && <input type="hidden" name="source" value="google" />}
         <input type="search" name="search" defaultValue={single(query.search)} placeholder="Пошук: кампанія, креатив, ключ…" aria-label="Пошук" />
         <details className="ktCols">
-          <summary>Колонки</summary>
+          <summary>Метрики</summary>
           <div className="ktColsMenu">
             <div className="ktColsTitle">Метрики</div>
             {METRICS.map((m) => <label key={m.key} title={m.hint}>
-              <input type="checkbox" name="cols" value={m.key} defaultChecked={columns.includes(m.key)} />{m.label}
+              <input type="checkbox" name="cols" value={m.key} defaultChecked={columns.includes(m.key)} />
+              {m.key === "results" && resultLabel ? "Результати (" + resultLabel + ")" : m.label}
             </label>)}
-            <div className="ktColsTitle">Події за період <small>к-сть · ціна</small></div>
-            {!activeEvents.length && <div className="ktColsEmpty">Подій немає</div>}
-            {activeEvents.map(([id, total]) => <div key={id} className="ktColsEvent" title={eventLabel(id, customNames) + ": " + Math.round(total * 100) / 100}>
+          </div>
+        </details>
+        <details className="ktCols">
+          <summary>Конверсії</summary>
+          <div className="ktColsMenu">
+            <div className="ktColsHint">Результат напряму: <b>{resultLabel ?? definitions.map(([name, label]) => name + " — " + label).join("; ")}</b>. Тут можна додати будь-яку іншу подію — напр. підписників для лідової кампанії.</div>
+            <div className="ktColsTitle">Подія за період <small>к-сть · ціна</small></div>
+            {conversionList.map(([id, total]) => <div key={id} className={"ktColsEvent" + (total ? "" : " isEmpty")} title={eventLabel(id, customNames) + ": " + Math.round(total * 100) / 100}>
               <span>{eventLabel(id, customNames)} <small>{Math.round(total * 100) / 100}</small></span>
               <input type="checkbox" name="cols" value={"ev:" + id} defaultChecked={columns.includes(("ev:" + id) as ColumnKey)} aria-label="Кількість" />
               <input type="checkbox" name="cols" value={"ce:" + id} defaultChecked={columns.includes(("ce:" + id) as ColumnKey)} aria-label="Ціна" />
@@ -432,23 +515,41 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
 
         <div className="ktGroups" aria-label="Групування">
           <span className="ktGroupLabel">Групування</span>
-          {dims.map((d, i) => <span key={d} className="ktChip">
-            {i > 0 && <Link className="ktChipBtn" title="Перемістити вліво" href={hrefWith(base, query, groupPatch(dims.map((x, j) => j === i - 1 ? d : j === i ? dims[i - 1]! : x)))}>‹</Link>}
-            <span className="ktChipName">{DIM_LABELS[d]}</span>
-            {i < dims.length - 1 && <Link className="ktChipBtn" title="Перемістити вправо" href={hrefWith(base, query, groupPatch(dims.map((x, j) => j === i + 1 ? d : j === i ? dims[i + 1]! : x)))}>›</Link>}
-            {dims.length > 1 && <Link className="ktChipBtn ktChipX" title="Прибрати" href={hrefWith(base, query, groupPatch(dims.filter((_, j) => j !== i)))}>×</Link>}
-          </span>)}
-          {dims.length < MAX_GROUPS && <select name="addGroup" defaultValue="" aria-label="Додати групування" className="ktAddGroup">
-            <option value="">+ Додати</option>
-            {GROUPABLE.filter((d) => !dims.includes(d) && !(GOOGLE_ONLY.includes(d) && dims.some((x) => GOOGLE_ONLY.includes(x))))
-              .map((d) => <option key={d} value={d}>{DIM_LABELS[d]}</option>)}
-          </select>}
+          {dims.map((d, i) => <Fragment key={i}>
+            {i > 0 && <Link className="ktSwap" title={"Поміняти місцями: " + DIM_LABELS[dims[i - 1]!] + " ⇄ " + DIM_LABELS[d]} href={swapGroups(i - 1, i)}>⇄</Link>}
+            <label className="ktGroupSel">
+              <small>{i + 1}</small>
+              <select name={GROUP_PARAMS[i]} defaultValue={d} aria-label={"Рівень " + (i + 1)}>
+                {dims.length > 1 && <option value="">— прибрати рівень</option>}
+                {GROUPABLE.filter((x) => x === d || (!dims.includes(x) && !(GOOGLE_ONLY.includes(x) && dims.some((y) => y !== d && GOOGLE_ONLY.includes(y)))))
+                  .map((x) => <option key={x} value={x}>{DIM_LABELS[x]}</option>)}
+              </select>
+            </label>
+          </Fragment>)}
+          {dims.length < MAX_GROUPS && <label className="ktGroupSel ktGroupAdd">
+            <small>{dims.length + 1}</small>
+            <select name={GROUP_PARAMS[dims.length]} defaultValue="" aria-label="Додати рівень групування">
+              <option value="">+ додати рівень</option>
+              {GROUPABLE.filter((d) => !dims.includes(d) && !(GOOGLE_ONLY.includes(d) && dims.some((x) => GOOGLE_ONLY.includes(x))))
+                .map((d) => <option key={d} value={d}>{DIM_LABELS[d]}</option>)}
+            </select>
+          </label>}
           {dims.length > 1 && <span className="ktViewSwitch">
-            <Link className={flat ? "isActive" : ""} href={hrefWith(base, query, { view: "flat" })}>Таблиця</Link>
-            <Link className={!flat ? "isActive" : ""} href={hrefWith(base, query, { view: "tree" })}>Дерево</Link>
+            <Link className={flat ? "isActive" : ""} href={hrefWith(base, query, { view: "flat" })} title="Кожна комбінація рівнів — окремий рядок">Таблиця</Link>
+            <Link className={!flat ? "isActive" : ""} href={hrefWith(base, query, { view: "tree" })} title="Рівні вкладені один в одний, розгортаються">Дерево</Link>
           </span>}
         </div>
       </AutoSubmitForm>
+
+      <div className="ktFilterRow" aria-label="Фільтри">
+        <span className="ktGroupLabel">Фільтри</span>
+        {filters.map((f, i) => <span key={i} className="ktChip ktFilterChip">
+          <span className="ktChipName">{DIM_LABELS[f.field]} {FILTER_OPS.find((o) => o.id === f.op)!.label} «{f.value}»</span>
+          <Link className="ktChipBtn ktChipX" title="Прибрати фільтр" href={hrefWith(base, query, { f: filters.filter((_, j) => j !== i).map(filterToParam), v: null })}>×</Link>
+        </span>)}
+        <FilterAdd fields={FILTER_FIELDS.filter((f) => f !== "project" || selected.length > 1).map((f) => ({ id: f, label: DIM_LABELS[f] }))} ops={FILTER_OPS} />
+        {filters.length > 1 && <Link className="ktClear" href={hrefWith(base, query, { f: null, v: null })}>Скинути всі</Link>}
+      </div>
 
       <div className="ktBar">
         <span>{selected.map((p) => p.name).join(" + ")}</span>
@@ -470,6 +571,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         {googleUnassigned && <> Google — {googleUnassigned}</>}
       </div>}
       {!share && googleError && <div className="ktNotice ktWarn">Google Ads: {googleError}</div>}
+      {overview}
 
       <div className="ktTableWrap">
         <table className="ktTable" id="kt-report">

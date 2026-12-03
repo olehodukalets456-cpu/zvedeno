@@ -112,9 +112,15 @@ export function AuthForm({
           Увійти
         </button>
         <button className={mode === "sign-up" ? "isActive" : ""} type="button" onClick={() => { setMode("sign-up"); setMessage(""); }}>
-          {ownerActivation ? "Активувати owner" : "Створити кабінет"}
+          {ownerActivation ? "Активувати owner" : "Є запрошення"}
         </button>
       </div>
+
+      {!ownerActivation && mode === "sign-up" && (
+        <div className="authActivationHint">
+          Реєстрація закрита. Пароль можна створити тільки для email, який власник уже додав у «Користувачі».
+        </div>
+      )}
 
       {ownerActivation && mode === "sign-up" && (
         <div className="authActivationHint">

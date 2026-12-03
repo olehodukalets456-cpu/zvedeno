@@ -92,7 +92,8 @@ export async function runScheduledSyncCycle(options: ScheduledSyncOptions = {}):
   // they are not shown anywhere and only burn Meta API quota on every cycle.
   const looqmeSlugs = new Set<string>(LOOQME_PROJECTS.map((project) => project.slug));
   const looqmeAccount = LOOQME_META_ACCOUNT_ID.replace(/^act_/, "");
-  rows = rows.filter((row) => row.externalAccountId.replace(/^act_/, "") !== looqmeAccount || looqmeSlugs.has(row.slug));
+  // Zvedeno is LOOQME-only: nothing else is synced on schedule.
+  rows = rows.filter((row) => row.externalAccountId.replace(/^act_/, "") === looqmeAccount && looqmeSlugs.has(row.slug));
 
   // Recipes stored refreshMinutes=1440, which silently turned an hourly
   // trigger into a daily refresh. Cap it so the schedule decides freshness.
