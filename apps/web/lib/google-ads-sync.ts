@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createDatabase } from "@zvedeno/database";
+import { createDatabase, ensureGoogleAdsTables } from "@zvedeno/database";
 import { decryptSecret } from "@zvedeno/shared";
 import { classifyLooqmeCampaign, LOOQME_PROJECTS } from "@zvedeno/classification";
 
@@ -232,6 +232,7 @@ async function loadAdExtras(accessToken:string, time:string): Promise<AdExtras> 
 export async function syncGoogleAdsWorkspace(workspaceId:string) {
   const {pool}=createDatabase();
   try {
+    await ensureGoogleAdsTables(pool);
     const connection = await pool.query<{customer_id:string; encrypted_refresh_token:string}>(
       "SELECT customer_id,encrypted_refresh_token FROM google_ads_auth WHERE workspace_id=$1 AND customer_id=$2 AND status IN ('active','error') LIMIT 1",
       [workspaceId,CUSTOMER_ID]

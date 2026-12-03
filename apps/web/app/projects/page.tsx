@@ -8,8 +8,7 @@ import {
   dailyInsights,
   projectAdAccounts,
   projects,
-  syncRuns
-} from "@zvedeno/database";
+  syncRuns, ensureGoogleAdsTables } from "@zvedeno/database";
 import { canManageWorkspace, currentWorkspaceUser } from "../../lib/auth/workspace-user";
 import { SignOutButton } from "../components/sign-out-button";
 
@@ -63,6 +62,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
       ))
       .limit(1);
 
+    await ensureGoogleAdsTables(pool).catch(() => undefined);
     const googleConnectionRows = await pool.query<{
       customer_id: string; email: string; status: string;
       last_sync_at: Date | null; last_error: string | null;

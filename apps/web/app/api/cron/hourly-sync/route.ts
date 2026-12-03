@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runScheduledSyncCycle } from "@zvedeno/sync-engine";
-import { createDatabase } from "@zvedeno/database";
+import { createDatabase, ensureGoogleAdsTables } from "@zvedeno/database";
 import { refreshMetaAdAccounts } from "../../../../lib/meta-account-refresh";
 import { syncGoogleAdsWorkspace } from "../../../../lib/google-ads-sync";
 
@@ -9,6 +9,7 @@ async function syncGoogleAdsEverywhere(): Promise<{ workspaces: number; errors: 
   const { pool } = createDatabase();
   let workspaces: string[] = [];
   try {
+    await ensureGoogleAdsTables(pool);
     const rows = await pool.query<{ workspace_id: string }>(
       "SELECT DISTINCT workspace_id FROM google_ads_auth WHERE status IN ('active','error')"
     );

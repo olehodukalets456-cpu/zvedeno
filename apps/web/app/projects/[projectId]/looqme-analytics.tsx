@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
-import { createDatabase, ensureCreativeImagesTable } from "@zvedeno/database";
+import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, METRICS, PRESETS, VIDEO_METRICS,
   directionResult, eventLabel, formatMetric, googleEvents, kyivDate, leaves, metaEvents, metricValue,
@@ -240,10 +240,15 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     // ── Google: exactly one grain per view, never summed across grains ──
     const grain = dims.includes("keyword") ? "keyword_day" : dims.includes("searchTerm") ? "search_term_day"
       : dims.some((d) => d === "creative" || d === "adGroup" || d === "format") || report.video ? "ad_day" : "campaign_day";
+    // Missing Google tables must never take the whole report down.
+    const googleReady = await ensureGoogleAdsTables(pool).then(() => true).catch((error) => {
+      console.error("Google Ads tables unavailable", error instanceof Error ? error.message : "unknown");
+      return false;
+    });
     const googleStatus = await pool.query<{ status: string; last_sync_at: Date | null; last_error: string | null }>(
       "SELECT status,last_sync_at,last_error FROM google_ads_auth WHERE workspace_id=$1 ORDER BY updated_at DESC NULLS LAST LIMIT 1",
       [workspaceId]).catch(() => ({ rows: [] as Array<{ status: string; last_sync_at: Date | null; last_error: string | null }> }));
-    if (source !== "meta") {
+    if (source !== "meta" && googleReady) {
       const google = await pool.query<{
         date: string; customer_id: string; campaign_name: string; ad_group_name: string | null; project_name: string; project_slug: string;
         ad_name: string | null; creative_name: string | null; keyword_text: string | null; search_term: string | null;

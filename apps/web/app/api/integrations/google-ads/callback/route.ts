@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { createDatabase } from "@zvedeno/database";
+import { createDatabase, ensureGoogleAdsTables } from "@zvedeno/database";
 import { encryptSecret } from "@zvedeno/shared";
 import { canManageWorkspace, currentWorkspaceUser } from "../../../../../lib/auth/workspace-user";
 
@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
 
     const { pool } = createDatabase();
     try {
+      await ensureGoogleAdsTables(pool);
       // A refresh token is needed for daily unattended reporting; do not
       // silently replace it with a short-lived access token.
       const existing = await pool.query<{encrypted_refresh_token:string}>(
