@@ -165,12 +165,12 @@ export const EVENTS: EventDef[] = [
   { id: "yt_subscribers", label: "Підписники YouTube", names: /youtube.*subscri|channel subscri|підписк.*youtube/i, meta: [], source: "google" },
   { id: "yt_followon", label: "Подальші перегляди YouTube", names: /follow-?on view|подальш.*перегляд/i, meta: [], source: "google" },
   { id: "ig_follows", label: "Підписники Instagram", names: /instagram.*follow|ig follow/i, meta: [], source: "meta",
-    metaPattern: /^action\.(?!.*follow_?on)(?:.*instagram.*follow|.*\big_?follow|onsite_conversion\.follow|follow)/ },
+    metaPattern: /^(?:action|conversion|result)\.(?!.*follow_?on)(?:.*instagram.*follow|.*\big_?follow|onsite_conversion\.follow|follow)/ },
   { id: "ig_profile_visit", label: "Відвідування профілю IG", names: /profile visit/i, meta: [], source: "meta",
-    metaPattern: /^action\..*profile_visit/ },
+    metaPattern: /^(?:action|conversion|result)\..*profile_visit/ },
   { id: "trial", label: "Старт тріалу", names: /trial|тріал|триал/i,
     meta: ["action.offsite_conversion.fb_pixel_start_trial", "action.start_trial_website", "action.start_trial_total", "action.omni_start_trial", "action.start_trial"],
-    metaPattern: /^action\..*start_trial/ },
+    metaPattern: /^(?:action|conversion|result)\..*start_trial/ },
   { id: "registration", label: "Реєстрації", names: /regist|sign.?up|реєстр|регистр/i,
     meta: ["action.offsite_conversion.fb_pixel_complete_registration", "action.omni_complete_registration", "action.complete_registration"] },
   { id: "lead", label: "Ліди", names: /lead|лід|лид|заявк|submit_form|form.?submit|надсилання форм/i,
@@ -205,7 +205,7 @@ function eventForName(name: string): EventDef | undefined {
 }
 
 function prettyActionKey(key: string): string {
-  return key.replace(/^action\./, "").replace("offsite_conversion.fb_pixel_", "Pixel: ").replace("onsite_conversion.", "Meta: ")
+  return key.replace(/^(?:action|conversion|result)\./, "").replace("offsite_conversion.fb_pixel_", "Pixel: ").replace("onsite_conversion.", "Meta: ")
     .replace(/^omni_/, "").replaceAll("_", " ");
 }
 
@@ -244,7 +244,8 @@ export function metaEvents(metrics: Record<string, unknown>, customConversionNam
       continue;
     }
     if (CATALOG_KEYS.has(key) || consumed.has(key)) continue;
-    if (/^action\.(offsite_conversion\.|onsite_conversion\.(?!post_save|messaging_first_reply)|omni_)/.test(key)) out["m:" + key] = value;
+    // Conversions only: post likes/saves/comments and messaging housekeeping are not results.
+    if (/^(?:action\.(?:offsite_conversion\.|onsite_conversion\.(?!post_|messaging_first_reply|messaging_block|total_messaging)|omni_)|conversion\.|result\.)/.test(key)) out["m:" + key] = value;
   }
   return out;
 }
@@ -262,26 +263,47 @@ export function googleEvents(byAction: Record<string, unknown> | null | undefine
 }
 
 /** What "Результати" means for each LOOQME direction. */
-const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; mode: "first" | "sum"; fallback?: string[] }> = {
+/**
+ * first: one event for the whole direction (first with data);
+ * sum: several independent events added up (Instagram + YouTube subscribers);
+ * perRow: the first event present on each row, so a sign-up that fires both
+ * Lead and CompleteRegistration on the site is counted once.
+ */
+const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; mode: "first" | "sum" | "perRow"; fallback?: string[] }> = {
   "looqme-getbuzz": { label: "Старт тріалу", candidates: ["trial"], mode: "first" },
   // THINK: new subscribers on Instagram (Meta) and YouTube (Google) together.
   "looqme-think": { label: "Підписники", candidates: ["ig_follows", "yt_subscribers"], mode: "sum",
     fallback: ["readers", "ig_profile_visit", "view_content", "landing"] },
-  "looqme-hub": { label: "Реєстрації + ліди", candidates: ["registration", "lead"], mode: "sum" },
-  "looqme-reports": { label: "Реєстрації + ліди", candidates: ["registration", "lead"], mode: "sum" }
+  "looqme-hub": { label: "Ліди / реєстрації", candidates: ["lead", "registration"], mode: "perRow" },
+  "looqme-reports": { label: "Ліди / реєстрації", candidates: ["lead", "registration"], mode: "perRow" }
 };
 
 /**
  * Picks the result definition of a direction from the data itself: the first
  * candidate event that actually has conversions (or all of them for "sum").
  */
-export function directionResult(slug: string, totals: Record<string, number>): { label: string; ids: string[] } | null {
+export type DirectionResult = { label: string; ids: string[]; perRow?: boolean };
+
+/** Result count of one row under a direction's definition. */
+export function rowResult(result: DirectionResult, events: Record<string, number>): number {
+  if (result.perRow) {
+    const id = result.ids.find((candidate) => (events[candidate] ?? 0) > 0);
+    return id ? events[id]! : 0;
+  }
+  return result.ids.reduce((sum, id) => sum + (events[id] ?? 0), 0);
+}
+
+export function directionResult(slug: string, totals: Record<string, number>): DirectionResult | null {
   const rule = DIRECTION_RESULTS[slug];
   if (!rule) return null;
   const active = rule.candidates.filter((id) => (totals[id] ?? 0) > 0);
   if (!active.length && rule.fallback) {
     const id = rule.fallback.find((candidate) => (totals[candidate] ?? 0) > 0);
     if (id) return { label: EVENT_BY_ID.get(id)!.label, ids: [id] };
+  }
+  if (rule.mode === "perRow") {
+    const ids = active.length ? active : rule.candidates;
+    return { label: ids.map((id) => EVENT_BY_ID.get(id)!.label).join(" / "), ids, perRow: true };
   }
   if (rule.mode === "sum") {
     const ids = active.length ? active : rule.candidates;

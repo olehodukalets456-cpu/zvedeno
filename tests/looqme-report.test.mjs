@@ -61,7 +61,7 @@ test("Days sort newest first by default, by metric when clicked", () => {
   assert.deepEqual(sortedChildren(tree, "spend", "desc", true).map(n => n.label), ["2026-11-15", "2026-11-30", "2026-12-01"]);
 });
 
-import { directionResult, eventLabel, googleEvents, leaves, metaEvents } from "../packages/reporting/src/looqme-report.ts";
+import { directionResult, eventLabel, googleEvents, leaves, metaEvents, rowResult } from "../packages/reporting/src/looqme-report.ts";
 
 test("Meta events: one count per event, custom conversions named, other conversions kept", () => {
   const events = metaEvents({
@@ -90,8 +90,12 @@ test("Direction results follow the brief and the data", () => {
   assert.deepEqual(directionResult("looqme-getbuzz", { registration: 10 }), { label: "Старт тріалу", ids: ["trial"] });
   assert.deepEqual(directionResult("looqme-think", { landing: 40, view_content: 0 }), { label: "Перегляди лендингу", ids: ["landing"] });
   assert.deepEqual(directionResult("looqme-think", { readers: 3, landing: 40 }), { label: "Читачі", ids: ["readers"] });
-  assert.deepEqual(directionResult("looqme-hub", { lead: 5 }), { label: "Ліди", ids: ["lead"] });
-  assert.deepEqual(directionResult("looqme-reports", { lead: 5, registration: 1 }), { label: "Реєстрації + Ліди", ids: ["registration", "lead"] });
+  assert.deepEqual(directionResult("looqme-hub", { lead: 5 }), { label: "Ліди", ids: ["lead"], perRow: true });
+  const reports = directionResult("looqme-reports", { lead: 5, registration: 1 });
+  assert.deepEqual(reports, { label: "Ліди / Реєстрації", ids: ["lead", "registration"], perRow: true });
+  // One site sign-up fires both Lead and CompleteRegistration: counted once.
+  assert.equal(rowResult(reports, { lead: 1, registration: 1 }), 1);
+  assert.equal(rowResult(reports, { registration: 2 }), 2);
 });
 
 test("Event columns and flat campaign → creative pairs", () => {
@@ -123,4 +127,15 @@ test("Cost per subscriber uses only the spend of the platform that produces it",
   const tree = pivot([metaRow, googleRow], []);
   assert.equal(metricValue(tree, "ce:ig_follows"), 100);
   assert.equal(metricValue(tree, "ce:yt_subscribers"), 100);
+});
+
+test("StartTrial from the 'conversions' field and Ads Manager 'results' are recognised; post likes are not conversions", () => {
+  const events = metaEvents({
+    "conversion.start_trial_total": 2, "result.onsite_conversion.ig_profile_visit": 413,
+    "action.onsite_conversion.post_net_like": 274, "action.offsite_conversion.fb_pixel_custom": 16
+  });
+  assert.equal(events.trial, 2);
+  assert.equal(events.ig_profile_visit, 413);
+  assert.equal(events["m:action.onsite_conversion.post_net_like"], undefined);
+  assert.equal(events["m:action.offsite_conversion.fb_pixel_custom"], 16);
 });

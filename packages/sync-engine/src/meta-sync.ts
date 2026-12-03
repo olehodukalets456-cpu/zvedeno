@@ -190,6 +190,12 @@ const FULL_INSIGHT_FIELDS = [
   "conversion_rate_ranking"
 ].join(",");
 
+// Standard events such as StartTrial / Subscribe / Contact come only in
+// "conversions"; "results" is Ads Manager's own Results column (e.g. Instagram
+// profile visits). Tried first; if Meta rejects a field the next set is used.
+const RESULTS_INSIGHT_FIELDS = FULL_INSIGHT_FIELDS + ",conversions,conversion_values,results";
+const CONVERSIONS_INSIGHT_FIELDS = FULL_INSIGHT_FIELDS + ",conversions,conversion_values";
+
 const VALUE_INSIGHT_FIELDS = [
   "date_start",
   "date_stop",
@@ -293,6 +299,8 @@ function numberValue(value: unknown): number | null {
 
 const ARRAY_METRIC_PREFIXES: Record<string, string> = {
   actions: "action",
+  conversions: "conversion",
+  conversion_values: "conversion_value",
   action_values: "action_value",
   cost_per_action_type: "cost_per_action",
   website_purchase_roas: "website_purchase_roas",
@@ -333,6 +341,14 @@ function addArrayMetric(
   const prefix = ARRAY_METRIC_PREFIXES[key] ?? key;
   for (const item of values) {
     if (!item || typeof item !== "object") continue;
+    // results: [{ indicator: "actions:onsite_conversion.ig_profile_visit", values: [{ value }] }]
+    const indicator = (item as { indicator?: unknown }).indicator;
+    if (key === "results" && typeof indicator === "string") {
+      const first = (item as { values?: Array<{ value?: unknown }> }).values?.[0]?.value;
+      const value = numberValue(first);
+      if (value !== null) target[`result.${indicator.replace(/^actions:/, "")}`] = value;
+      continue;
+    }
     const actionType = String((item as { action_type?: unknown }).action_type ?? "total");
     const value = numberValue((item as { value?: unknown }).value);
     target[`${prefix}.${actionType}`] = value;
@@ -857,10 +873,14 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
           {
             level: "ad",
             time_increment: "1",
+            // Same attribution as Ads Manager: each ad set's own setting
+            // (e.g. 7-day click, 1-day click for THINK) instead of the API
+            // default that also adds 1-day view-through conversions.
+            use_unified_attribution_setting: "true",
             time_range: JSON.stringify({ since: dateFrom, until: today }),
             limit: "500"
           },
-          [FULL_INSIGHT_FIELDS, VALUE_INSIGHT_FIELDS, ACTION_VALUE_INSIGHT_FIELDS, CORE_INSIGHT_FIELDS],
+          [RESULTS_INSIGHT_FIELDS, CONVERSIONS_INSIGHT_FIELDS, FULL_INSIGHT_FIELDS, VALUE_INSIGHT_FIELDS, ACTION_VALUE_INSIGHT_FIELDS, CORE_INSIGHT_FIELDS],
           "insights", warnings
         );
 

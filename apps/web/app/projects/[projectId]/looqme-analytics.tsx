@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, METRICS, PRESETS, VIDEO_METRICS,
-  directionResult, eventLabel, formatMetric, googleEvents, kyivDate, leaves, metaEvents, metricValue,
+  directionResult, rowResult, eventLabel, formatMetric, googleEvents, kyivDate, leaves, metaEvents, metricValue,
   optionalNumber, pivot, resolvePeriod, resultBreakdown, sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
 } from "@zvedeno/reporting/looqme-report";
@@ -298,7 +298,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         const result = resultBySlug.get(r.slug);
         return {
           ...r, spendUah: rate === null ? null : r.spend * rate,
-          results: result ? result.ids.reduce((sum, id) => sum + (r.events[id] ?? 0), 0) : null,
+          results: result ? rowResult(result, r.events) : null,
           resultType: result?.label ?? "—"
         };
       });
