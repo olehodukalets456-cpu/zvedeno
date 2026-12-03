@@ -175,7 +175,7 @@ export const EVENTS: EventDef[] = [
     meta: ["action.offsite_conversion.fb_pixel_complete_registration", "action.omni_complete_registration", "action.complete_registration"] },
   { id: "lead", label: "Ліди", names: /lead|лід|лид|заявк|submit_form|form.?submit|надсилання форм/i,
     meta: ["action.lead", "action.offsite_conversion.fb_pixel_lead", "action.onsite_conversion.lead_grouped", "action.leadgen_grouped", "action.onsite_web_lead"],
-    metaPattern: /^action\.(?:.*_)?lead(?:_grouped)?$/ },
+    metaPattern: /^(?:action|result)\.(?:.*_)?lead(?:_grouped)?$/ },
   { id: "readers", label: "Читачі", names: /read|чит/i, meta: [] },
   { id: "view_content", label: "Перегляд контенту", names: /view.?content|перегляд/i,
     meta: ["action.offsite_conversion.fb_pixel_view_content", "action.omni_view_content", "action.view_content"] },
@@ -223,9 +223,18 @@ export function metaEvents(metrics: Record<string, unknown>, customConversionNam
   const out: Record<string, number> = {};
   const consumed = new Set<string>();
   for (const event of EVENTS) {
-    let key = event.meta.find((candidate) => optionalNumber(metrics[candidate]) !== null);
+    // An exact Ads Manager result for this event wins over every other key.
+    let key = event.metaPattern
+      ? Object.keys(metrics).find((candidate) => candidate.startsWith("result.") && event.metaPattern!.test(candidate) && optionalNumber(metrics[candidate]) !== null)
+      : undefined;
+    key ??= event.meta.find((candidate) => optionalNumber(metrics[candidate]) !== null);
     if (!key && event.metaPattern) {
-      key = Object.keys(metrics).filter((candidate) => event.metaPattern!.test(candidate) && optionalNumber(metrics[candidate]) !== null).sort()[0];
+      // Ads Manager's own "results" first: actions/conversions can count the
+      // same event more broadly (e.g. extra attribution or pixel duplicates).
+      const rank = (candidate: string) => (candidate.startsWith("result.") ? 0 : candidate.startsWith("action.") ? 1 : 2);
+      key = Object.keys(metrics)
+        .filter((candidate) => event.metaPattern!.test(candidate) && optionalNumber(metrics[candidate]) !== null)
+        .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))[0];
     }
     if (event.metaPattern) for (const candidate of Object.keys(metrics)) if (event.metaPattern.test(candidate)) consumed.add(candidate);
     if (key && out[event.id] === undefined) out[event.id] = optionalNumber(metrics[key])!;

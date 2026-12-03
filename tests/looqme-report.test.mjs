@@ -139,3 +139,8 @@ test("StartTrial from the 'conversions' field and Ads Manager 'results' are reco
   assert.equal(events["m:action.onsite_conversion.post_net_like"], undefined);
   assert.equal(events["m:action.offsite_conversion.fb_pixel_custom"], 16);
 });
+
+test("Ads Manager results win over broader action/conversion counts", () => {
+  const events = metaEvents({ "conversion.start_trial_total": 10, "action.offsite_conversion.fb_pixel_start_trial": 10, "result.offsite_conversion.fb_pixel_start_trial": 2 });
+  assert.equal(events.trial, 2);
+});
