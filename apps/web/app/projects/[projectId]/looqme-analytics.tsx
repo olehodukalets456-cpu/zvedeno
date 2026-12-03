@@ -169,9 +169,13 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const source = googleOnly ? "google" : requestedSource === "meta" || requestedSource === "google" ? requestedSource : "all";
     const period = resolvePeriod(single(query.range) || "last7", kyivDate(), single(query.from), single(query.to));
     const chosen = all(query.cols).filter((c) => METRICS.some((m) => m.key === c) || isEventColumn(c)) as ColumnKey[];
+    // THINK is judged by new subscribers on each platform and their price.
+    const THINK_COLUMNS: ColumnKey[] = ["spend", "impressions", "clicks", "ctr", "cpm",
+      "ev:ig_follows", "ce:ig_follows", "ev:yt_subscribers", "ce:yt_subscribers", "ev:ig_profile_visit", "results", "cpa"];
+    const thinkOnly = selected.length === 1 && selected[0]!.slug === "looqme-think";
     const columns: ColumnKey[] = chosen.length
       ? [...METRICS.map((m) => m.key).filter((k) => chosen.includes(k)), ...chosen.filter(isEventColumn)]
-      : report.video ? VIDEO_METRICS : DEFAULT_METRICS;
+      : report.video ? VIDEO_METRICS : thinkOnly ? THINK_COLUMNS : DEFAULT_METRICS;
     const sortParam = single(query.sort);
     const explicitSort = sortParam !== "";
     const dimSort = /^d[0-3]$/.test(sortParam) ? Number(sortParam.slice(1)) : null;
@@ -301,10 +305,12 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const tree = pivot(facts, dims);
     const usdToday = fx.rate("USD", period.to);
     const activeEvents = Array.from(tree.events.entries()).filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
+    const COST_LABELS: Record<string, string> = { ig_follows: "Ціна підписника IG", yt_subscribers: "Ціна підписника YT", ig_profile_visit: "Ціна відвідування" };
     const columnLabel = (key: ColumnKey) => key.startsWith("ev:") ? eventLabel(key.slice(3), customNames)
-      : key.startsWith("ce:") ? "Ціна: " + eventLabel(key.slice(3), customNames)
+      : key.startsWith("ce:") ? COST_LABELS[key.slice(3)] ?? "Ціна: " + eventLabel(key.slice(3), customNames)
       : METRICS.find((m) => m.key === key)!.label;
-    const columnHint = (key: ColumnKey) => key.startsWith("ev:") ? "Кількість подій" : key.startsWith("ce:") ? "Витрати / кількість подій"
+    const columnHint = (key: ColumnKey) => key.startsWith("ev:") ? "Кількість подій"
+      : key.startsWith("ce:") ? "Витрати платформи, яка дає цю подію (Meta для Instagram, Google для YouTube) / кількість подій"
       : METRICS.find((m) => m.key === key)!.hint;
 
     const metaUnassigned = lastMeta.rows[0]?.unclassified ?? [];

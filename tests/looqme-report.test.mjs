@@ -103,3 +103,24 @@ test("Event columns and flat campaign → creative pairs", () => {
   const rows = leaves(tree);
   assert.deepEqual(rows.map((r) => r.path.map((n) => n.label).join(" → ")), ["GETBUZZ | reg → Video_01.mp4", "GETBUZZ | reg → Other"]);
 });
+
+test("Real LOOQME conversions: GA4 submit_form is a lead, YouTube subscriptions and IG follows are THINK subscribers", () => {
+  assert.deepEqual(googleEvents({
+    "Основной сайт - GA4 (web) submit_form": 2, "Основной сайт - GA4 (web) uk_lead": 1,
+    "YouTube channel subscriptions": 3, "YouTube follow-on views": 22, "Lead form - Submit": 1
+  }), { lead: 4, yt_subscribers: 3, yt_followon: 22 });
+  const meta = metaEvents({ "action.onsite_conversion.ig_profile_visit": 40, "action.instagram_profile_follow": 7, "action.start_trial_website": 2 });
+  assert.equal(meta.ig_profile_visit, 40);
+  assert.equal(meta.ig_follows, 7);
+  assert.equal(meta.trial, 2);
+  assert.deepEqual(directionResult("looqme-think", { ig_follows: 7, yt_subscribers: 3 }), { label: "Підписники Instagram + Підписники YouTube", ids: ["ig_follows", "yt_subscribers"] });
+  assert.deepEqual(directionResult("looqme-think", { ig_profile_visit: 40 }), { label: "Відвідування профілю IG", ids: ["ig_profile_visit"] });
+});
+
+test("Cost per subscriber uses only the spend of the platform that produces it", () => {
+  const metaRow = { ...base, source: "meta", spendUah: 1000, events: { ig_follows: 10 } };
+  const googleRow = { ...base, source: "google", currency: "UAH", spend: 300, spendUah: 300, events: { yt_subscribers: 3 } };
+  const tree = pivot([metaRow, googleRow], []);
+  assert.equal(metricValue(tree, "ce:ig_follows"), 100);
+  assert.equal(metricValue(tree, "ce:yt_subscribers"), 100);
+});

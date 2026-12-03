@@ -146,7 +146,13 @@ export function optionalNumber(value: unknown): number | null {
 
 /* ───────────── Conversion events (Meta + Google in one vocabulary) ───────────── */
 
-type EventDef = { id: string; label: string; meta: string[]; names: RegExp };
+type EventDef = {
+  id: string; label: string; meta: string[]; names: RegExp;
+  /** Matches Meta action keys whose exact names vary between API versions. */
+  metaPattern?: RegExp;
+  /** Which platform's spend a "cost per event" must use. */
+  source?: Channel;
+};
 
 /**
  * Canonical events. `meta` keys are alternatives for the same event in priority
@@ -155,12 +161,21 @@ type EventDef = { id: string; label: string; meta: string[]; names: RegExp };
  * names and Meta custom conversion names.
  */
 export const EVENTS: EventDef[] = [
+  // YouTube first: "YouTube channel subscriptions" must not fall into generic "Підписки".
+  { id: "yt_subscribers", label: "Підписники YouTube", names: /youtube.*subscri|channel subscri|підписк.*youtube/i, meta: [], source: "google" },
+  { id: "yt_followon", label: "Подальші перегляди YouTube", names: /follow-?on view|подальш.*перегляд/i, meta: [], source: "google" },
+  { id: "ig_follows", label: "Підписники Instagram", names: /instagram.*follow|ig follow/i, meta: [], source: "meta",
+    metaPattern: /^action\.(?!.*follow_?on)(?:.*instagram.*follow|.*\big_?follow|onsite_conversion\.follow|follow)/ },
+  { id: "ig_profile_visit", label: "Відвідування профілю IG", names: /profile visit/i, meta: [], source: "meta",
+    metaPattern: /^action\..*profile_visit/ },
   { id: "trial", label: "Старт тріалу", names: /trial|тріал|триал/i,
-    meta: ["action.offsite_conversion.fb_pixel_start_trial", "action.start_trial_website", "action.start_trial_total", "action.omni_start_trial", "action.start_trial"] },
+    meta: ["action.offsite_conversion.fb_pixel_start_trial", "action.start_trial_website", "action.start_trial_total", "action.omni_start_trial", "action.start_trial"],
+    metaPattern: /^action\..*start_trial/ },
   { id: "registration", label: "Реєстрації", names: /regist|sign.?up|реєстр|регистр/i,
     meta: ["action.offsite_conversion.fb_pixel_complete_registration", "action.omni_complete_registration", "action.complete_registration"] },
-  { id: "lead", label: "Ліди", names: /lead|лід|лид|заявк/i,
-    meta: ["action.lead", "action.offsite_conversion.fb_pixel_lead", "action.onsite_conversion.lead_grouped", "action.leadgen_grouped", "action.onsite_web_lead"] },
+  { id: "lead", label: "Ліди", names: /lead|лід|лид|заявк|submit_form|form.?submit|надсилання форм/i,
+    meta: ["action.lead", "action.offsite_conversion.fb_pixel_lead", "action.onsite_conversion.lead_grouped", "action.leadgen_grouped", "action.onsite_web_lead"],
+    metaPattern: /^action\.(?:.*_)?lead(?:_grouped)?$/ },
   { id: "readers", label: "Читачі", names: /read|чит/i, meta: [] },
   { id: "view_content", label: "Перегляд контенту", names: /view.?content|перегляд/i,
     meta: ["action.offsite_conversion.fb_pixel_view_content", "action.omni_view_content", "action.view_content"] },
@@ -176,6 +191,13 @@ export const EVENTS: EventDef[] = [
     meta: ["action.onsite_conversion.messaging_conversation_started_7d"] }
 ];
 const EVENT_BY_ID = new Map(EVENTS.map((event) => [event.id, event]));
+
+/** Platform whose spend pays for an event (null = both). */
+export function eventSource(id: string): Channel | null {
+  if (id.startsWith("g:")) return "google";
+  if (id.startsWith("m:") || id.startsWith("cc:")) return "meta";
+  return EVENT_BY_ID.get(id)?.source ?? null;
+}
 const CATALOG_KEYS = new Set(EVENTS.flatMap((event) => event.meta));
 
 function eventForName(name: string): EventDef | undefined {
@@ -199,9 +221,14 @@ export function eventLabel(id: string, names: Record<string, string> = {}): stri
 /** All conversion events of one Meta Insights row. */
 export function metaEvents(metrics: Record<string, unknown>, customConversionNames: Record<string, string> = {}): Record<string, number> {
   const out: Record<string, number> = {};
+  const consumed = new Set<string>();
   for (const event of EVENTS) {
-    const key = event.meta.find((candidate) => optionalNumber(metrics[candidate]) !== null);
-    if (key) out[event.id] = optionalNumber(metrics[key])!;
+    let key = event.meta.find((candidate) => optionalNumber(metrics[candidate]) !== null);
+    if (!key && event.metaPattern) {
+      key = Object.keys(metrics).filter((candidate) => event.metaPattern!.test(candidate) && optionalNumber(metrics[candidate]) !== null).sort()[0];
+    }
+    if (event.metaPattern) for (const candidate of Object.keys(metrics)) if (event.metaPattern.test(candidate)) consumed.add(candidate);
+    if (key && out[event.id] === undefined) out[event.id] = optionalNumber(metrics[key])!;
   }
   for (const [key, raw] of Object.entries(metrics)) {
     const value = optionalNumber(raw);
@@ -216,7 +243,7 @@ export function metaEvents(metrics: Record<string, unknown>, customConversionNam
       else out["cc:" + custom[1]] = (out["cc:" + custom[1]] ?? 0) + value;
       continue;
     }
-    if (CATALOG_KEYS.has(key)) continue;
+    if (CATALOG_KEYS.has(key) || consumed.has(key)) continue;
     if (/^action\.(offsite_conversion\.|onsite_conversion\.(?!post_save|messaging_first_reply)|omni_)/.test(key)) out["m:" + key] = value;
   }
   return out;
@@ -235,9 +262,11 @@ export function googleEvents(byAction: Record<string, unknown> | null | undefine
 }
 
 /** What "Результати" means for each LOOQME direction. */
-const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; mode: "first" | "sum" }> = {
+const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; mode: "first" | "sum"; fallback?: string[] }> = {
   "looqme-getbuzz": { label: "Старт тріалу", candidates: ["trial"], mode: "first" },
-  "looqme-think": { label: "Читачі", candidates: ["readers", "view_content", "landing"], mode: "first" },
+  // THINK: new subscribers on Instagram (Meta) and YouTube (Google) together.
+  "looqme-think": { label: "Підписники", candidates: ["ig_follows", "yt_subscribers"], mode: "sum",
+    fallback: ["readers", "ig_profile_visit", "view_content", "landing"] },
   "looqme-hub": { label: "Реєстрації + ліди", candidates: ["registration", "lead"], mode: "sum" },
   "looqme-reports": { label: "Реєстрації + ліди", candidates: ["registration", "lead"], mode: "sum" }
 };
@@ -250,6 +279,10 @@ export function directionResult(slug: string, totals: Record<string, number>): {
   const rule = DIRECTION_RESULTS[slug];
   if (!rule) return null;
   const active = rule.candidates.filter((id) => (totals[id] ?? 0) > 0);
+  if (!active.length && rule.fallback) {
+    const id = rule.fallback.find((candidate) => (totals[candidate] ?? 0) > 0);
+    if (id) return { label: EVENT_BY_ID.get(id)!.label, ids: [id] };
+  }
   if (rule.mode === "sum") {
     const ids = active.length ? active : rule.candidates;
     return { label: ids.map((id) => EVENT_BY_ID.get(id)!.label).join(" + "), ids };
@@ -342,6 +375,8 @@ export type Node = {
   videoImpressions: number;
   thruplays: number;
   events: Map<string, number>;
+  /** UAH spend per platform, so a Meta-only event is never priced with Google spend. */
+  spendBySource: Record<Channel, number>;
   children: Map<string, Node>;
 };
 
@@ -350,7 +385,7 @@ function emptyNode(id: string, label: string, depth: number, dim: Dim | null): N
     id, label, depth, dim, image: null, sources: new Set(), count: 0,
     spendUah: 0, unconverted: new Map(), spendOriginal: new Map(),
     impressions: 0, clicks: 0, results: 0, resultTypes: new Map(),
-    views3s: 0, videoImpressions: 0, thruplays: 0, events: new Map(), children: new Map()
+    views3s: 0, videoImpressions: 0, thruplays: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
   };
 }
 
@@ -358,7 +393,7 @@ function add(node: Node, fact: Fact): void {
   node.count += 1;
   node.sources.add(fact.source);
   if (fact.spendUah === null) node.unconverted.set(fact.currency, (node.unconverted.get(fact.currency) ?? 0) + fact.spend);
-  else node.spendUah += fact.spendUah;
+  else { node.spendUah += fact.spendUah; node.spendBySource[fact.source] += fact.spendUah; }
   node.spendOriginal.set(fact.currency, (node.spendOriginal.get(fact.currency) ?? 0) + fact.spend);
   node.impressions += fact.impressions;
   node.clicks += fact.clicks;
@@ -400,7 +435,11 @@ export function comparableResults(node: Node): boolean {
 export function metricValue(node: Node, key: ColumnKey): number | null {
   const money = node.unconverted.size ? null : node.spendUah;
   if (key.startsWith("ev:")) return node.events.get(key.slice(3)) ?? 0;
-  if (key.startsWith("ce:")) { const n = node.events.get(key.slice(3)) ?? 0; return n && money !== null ? money / n : null; }
+  if (key.startsWith("ce:")) {
+    const id = key.slice(3), n = node.events.get(id) ?? 0, source = eventSource(id);
+    const spend = money === null ? null : source ? node.spendBySource[source] : money;
+    return n && spend !== null ? spend / n : null;
+  }
   const ratio = (a: number | null, b: number) => (a === null || !b ? null : a / b);
   const results = comparableResults(node) ? node.results : null;
   switch (key) {

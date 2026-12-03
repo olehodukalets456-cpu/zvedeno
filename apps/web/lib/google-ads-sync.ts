@@ -17,7 +17,7 @@ type GoogleRow = {
   segments?: { date?: string; conversionActionName?: string };
   adGroupCriterion?: { criterionId?: string; keyword?: { text?: string; matchType?: string } };
   searchTermView?: { searchTerm?: string };
-  metrics?: { costMicros?: string; clicks?: string; impressions?: string; conversions?: string; conversionsValue?: string; videoViews?: string };
+  metrics?: { costMicros?: string; clicks?: string; impressions?: string; conversions?: string; allConversions?: string; conversionsValue?: string; videoViews?: string };
   customer?: { currencyCode?: string };
 };
 type Batch = { results?: GoogleRow[] };
@@ -279,10 +279,10 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
     // Same views segmented by conversion action; cost metrics cannot be combined
     // with that segment, so it is a separate, optional query per grain.
     const conv: Record<Grain,string> = {
-      campaign_day:`SELECT segments.date,campaign.id,segments.conversion_action_name,metrics.conversions FROM campaign WHERE ${time} AND metrics.conversions > 0`,
-      ad_day:`SELECT segments.date,campaign.id,ad_group.id,ad_group_ad.ad.id,segments.conversion_action_name,metrics.conversions FROM ad_group_ad WHERE ${time} AND metrics.conversions > 0`,
-      keyword_day:`SELECT segments.date,campaign.id,ad_group.id,ad_group_criterion.criterion_id,segments.conversion_action_name,metrics.conversions FROM keyword_view WHERE ${time} AND metrics.conversions > 0`,
-      search_term_day:`SELECT segments.date,campaign.id,ad_group.id,search_term_view.search_term,segments.conversion_action_name,metrics.conversions FROM search_term_view WHERE ${time} AND metrics.conversions > 0`
+      campaign_day:`SELECT segments.date,campaign.id,segments.conversion_action_name,metrics.all_conversions FROM campaign WHERE ${time} AND metrics.all_conversions > 0`,
+      ad_day:`SELECT segments.date,campaign.id,ad_group.id,ad_group_ad.ad.id,segments.conversion_action_name,metrics.all_conversions FROM ad_group_ad WHERE ${time} AND metrics.all_conversions > 0`,
+      keyword_day:`SELECT segments.date,campaign.id,ad_group.id,ad_group_criterion.criterion_id,segments.conversion_action_name,metrics.all_conversions FROM keyword_view WHERE ${time} AND metrics.all_conversions > 0`,
+      search_term_day:`SELECT segments.date,campaign.id,ad_group.id,search_term_view.search_term,segments.conversion_action_name,metrics.all_conversions FROM search_term_view WHERE ${time} AND metrics.all_conversions > 0`
     };
     for(const grain of ["campaign_day","ad_day","keyword_day","search_term_day"] as Grain[]) {
       try {
@@ -303,7 +303,8 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
             const identity=factIdentity(row,grain), action=row.segments?.conversionActionName;
             if(!identity||!action)continue;
             const entry=byAction.get(identity)??{};
-            entry[action]=(entry[action]??0)+number(row.metrics?.conversions);
+            // all_conversions includes secondary actions such as YouTube channel subscriptions.
+            entry[action]=(entry[action]??0)+number(row.metrics?.allConversions);
             byAction.set(identity,entry);
           }
         } catch(error) {
