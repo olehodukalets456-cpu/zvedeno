@@ -631,8 +631,8 @@ export function dateRange(from: string, to: string): string[] {
 }
 
 /** "Ліди 3 · Реєстрації 2" — what the results of a node consist of. */
-export function resultPartsLabel(node: Node): string {
+export function resultPartsLabel(node: Node, withCounts = false): string {
   const parts = Array.from(node.resultParts.entries()).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  if (parts.length === 1) return shortEventLabel(parts[0]![0]);
+  if (parts.length === 1 && !withCounts) return shortEventLabel(parts[0]![0]);
   return parts.map(([id, v]) => shortEventLabel(id) + " " + (Number.isInteger(v) ? NF0.format(v) : NF2.format(v))).join(" · ");
 }

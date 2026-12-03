@@ -100,7 +100,7 @@ function MetricCells({ node, columns }: { node: Node; columns: ColumnKey[] }) {
       : undefined;
     const zero = key.startsWith("ev:") && metricValue(node, key) === 0;
     if (key === "results") {
-      const parts = resultPartsLabel(node);
+      const parts = resultPartsLabel(node, mixed);
       return <td key={key} className={"ktNum ktResult" + (mixed ? " ktMixed" : "")} title={title}>
         {!mixed && formatMetric(node, key)}{parts && <small className="ktResType">{parts}</small>}
         {mixed && !parts && "—"}
@@ -625,7 +625,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         </div>}
       </div>
       {tree.resultTypes.size > 1 && <div className="ktFoot">
-        «—» у результатах: у рядку змішано різні напрями з різними результатами ({Array.from(tree.resultTypes.keys()).join(", ")}). Наведи курсор, щоб побачити розбивку, або додай групування «Напрям».
+        Рядки, де змішано напрями з різними результатами ({Array.from(tree.resultTypes.keys()).join(", ")}), показують розбивку замість суми. Щоб бачити суму по кожному, додай групування «Напрям».
       </div>}
       <TreeController tableId="kt-report" />
     </main>;
