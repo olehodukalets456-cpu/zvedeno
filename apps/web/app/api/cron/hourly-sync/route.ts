@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { runScheduledSyncCycle } from "@zvedeno/sync-engine";
 import { createDatabase, ensureGoogleAdsTables } from "@zvedeno/database";
@@ -34,7 +35,9 @@ export const maxDuration = 300;
 function isAuthorized(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
   if (!secret) return process.env.NODE_ENV !== "production";
-  return request.headers.get("authorization") === `Bearer ${secret}`;
+  const given = Buffer.from(request.headers.get("authorization") ?? "");
+  const expected = Buffer.from(`Bearer ${secret}`);
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 type Stage = "meta" | "google" | "all";

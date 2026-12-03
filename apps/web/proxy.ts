@@ -91,7 +91,30 @@ function forbiddenResponse(request: NextRequest): NextResponse {
   return NextResponse.json({ error: "forbidden" }, { status: 403 });
 }
 
+/**
+ * Zvedeno is LOOQME-only. Features of the old multi-client tool (Google Sheets
+ * reports, AI analysis, manual metrics, per-project share links, demo) are
+ * switched off so they cannot be reached at all, logged in or not.
+ */
+const RETIRED_API = [
+  /^\/api\/projects\/[^/]+\/(ai-analyze|manual-metrics|manual-values|report-builder|share|sync)\/?$/,
+  /^\/api\/reports(\/|$)/,
+  /^\/api\/integrations\/google\//
+];
+const RETIRED_PAGES = [
+  /^\/projects\/[^/]+\/?$/,
+  /^\/projects\/[^/]+\/report-builder/,
+  /^\/r\//,
+  /^\/setup\/google/,
+  /^\/demo/
+];
+
 export default async function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (path === "/") return NextResponse.redirect(new URL("/dashboard", request.url), 307);
+  if (RETIRED_API.some((pattern) => pattern.test(path))) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (RETIRED_PAGES.some((pattern) => pattern.test(path))) return NextResponse.redirect(new URL("/dashboard", request.url), 307);
+
   const session = await readSession(request);
   if (session.kind === "unavailable") return unavailableResponse(request);
   if (session.kind === "none") return loginRedirect(request);
@@ -112,7 +135,6 @@ export default async function proxy(request: NextRequest) {
     (pathname === "/api/projects" && isMutation) ||
     (pathname.startsWith("/api/projects/") && pathname.endsWith("/sync")) ||
     pathname.startsWith("/api/projects/looqme-import") ||
-    pathname.startsWith("/api/projects/cleanup-non-looqme") ||
     pathname.includes("/settings");
 
   if (isAdminOnly && !canManageWorkspace(access.user)) return forbiddenResponse(request);
@@ -129,6 +151,8 @@ export default async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/",
+    "/demo",
     "/dashboard/:path*",
     "/dashboards",
     "/dashboards/:path*",

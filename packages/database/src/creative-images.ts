@@ -27,7 +27,8 @@ async function download(url: string): Promise<{ type: string; bytes: Buffer } | 
   try {
     const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
     const type = response.headers.get("content-type") ?? "";
-    if (!response.ok || !type.startsWith("image/")) return null;
+    // Raster formats only: an SVG served from our origin could carry script.
+    if (!response.ok || !/^image\/(jpeg|png|webp|gif|avif)\b/i.test(type)) return null;
     const bytes = Buffer.from(await response.arrayBuffer());
     return bytes.length > 0 && bytes.length <= MAX_BYTES ? { type, bytes } : null;
   } catch {

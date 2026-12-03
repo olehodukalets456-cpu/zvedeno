@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { createDatabase, users, workspaceMembers } from "@zvedeno/database";
 import { canManageWorkspace, currentWorkspaceUser } from "../../../lib/auth/workspace-user";
@@ -21,6 +21,10 @@ export async function POST(request: NextRequest) {
   const name = String(form.get("name") ?? "").trim();
   const requestedRole = String(form.get("role") ?? "viewer") as Role;
   const role: Role = ROLES.has(requestedRole) ? requestedRole : "viewer";
+  // Only the owner hands out owner/admin rights; an admin can add members and viewers only.
+  if ((role === "owner" || role === "admin") && currentUser.role !== "owner") {
+    return NextResponse.redirect(redirectUrl("/users?error=forbidden"), 303);
+  }
 
   if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
     return NextResponse.redirect(redirectUrl("/users?error=invalid_email"), 303);
@@ -44,6 +48,17 @@ export async function POST(request: NextRequest) {
     }
 
     if (!user) throw new Error("User creation failed");
+
+    // Nobody can change their own role here, and an admin cannot touch owners or other admins.
+    if (user.id === currentUser.id) return NextResponse.redirect(redirectUrl("/users?error=forbidden"), 303);
+    const [existing] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, currentUser.workspaceId), eq(workspaceMembers.userId, user.id)))
+      .limit(1);
+    if (existing && (existing.role === "owner" || existing.role === "admin") && currentUser.role !== "owner") {
+      return NextResponse.redirect(redirectUrl("/users?error=forbidden"), 303);
+    }
 
     await db
       .insert(workspaceMembers)

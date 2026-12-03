@@ -20,12 +20,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
       [assetId, share.workspaceId, share.projectSlugs]
     ).catch(() => ({ rows: [] as Array<{ content_type: string; bytes: Buffer }> }));
     const image = result.rows[0];
-    if (!image) return new NextResponse(null, { status: 404 });
+    if (!image || !/^image\/(jpeg|png|webp|gif|avif)\b/i.test(image.content_type)) return new NextResponse(null, { status: 404 });
     return new NextResponse(new Uint8Array(image.bytes), {
       headers: {
         "content-type": image.content_type,
         "cache-control": "private, max-age=86400",
         "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
         "x-robots-tag": "noindex"
       }
     });
