@@ -1,3 +1,4 @@
+import { displayCurrency } from "@zvedeno/reporting/looqme-report";
 /** Custom dashboard body: KPI cards per direction (vs the previous period of the same length) and bar charts by one breakdown. */
 
 export type Kpi = {
@@ -16,8 +17,8 @@ export type BarPoint = { key: string; label: string; spend: number; results: num
 
 const n0 = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 0 });
 const n2 = new Intl.NumberFormat("uk-UA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money = (value: number | null) => value === null ? "—" : n0.format(value) + " ₴";
-const moneyExact = (value: number | null) => value === null ? "—" : n2.format(value) + " ₴";
+const money = (value: number | null) => value === null ? "—" : n0.format(value) + " " + displayCurrency();
+const moneyExact = (value: number | null) => value === null ? "—" : n2.format(value) + " " + displayCurrency();
 const ratio = (a: number | null, b: number | null) => a === null || b === null || !b ? null : a / b;
 
 function Delta({ now, before, lowerIsBetter = false }: { now: number | null; before: number | null; lowerIsBetter?: boolean }) {
@@ -99,7 +100,7 @@ export function Overview({ kpis, points, by, resultsComparable, resultLabel, ext
   return <div className="ovWrap">
     <div className="ovCards">{kpis.map((kpi) => <Card key={kpi.name} kpi={kpi} />)}</div>
     <div className="ovCharts">
-      <Bars title={"Витрати, ₴ · " + by} points={points.map((p) => ({ key: p.key, label: p.label, value: p.spend }))} format={compact} color="#3ecf8e" />
+      <Bars title={"Витрати, " + displayCurrency() + " · " + by} points={points.map((p) => ({ key: p.key, label: p.label, value: p.spend }))} format={compact} color="#3ecf8e" />
       {resultsComparable
         ? <Bars title={"Результати (" + resultLabel + ") · " + by} points={points.map((p) => ({ key: p.key, label: p.label, value: p.results }))} format={count} color="#5b9bff" />
         : <figure className="ovChart ovChartEmpty"><figcaption>Результати · {by}</figcaption><p>У вибраних напрямів різні результати — додай конверсії в дашборд або обери один напрям.</p></figure>}

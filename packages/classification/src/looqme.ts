@@ -30,6 +30,8 @@ export type ClientConfig = {
   defaultReport: string;
   /** Has Google Ads for this client. */
   google: boolean;
+  /** Currency every amount is shown in. */
+  currency: "UAH" | "USD";
 };
 
 const LOOQME: ClientConfig = {
@@ -56,7 +58,8 @@ const LOOQME: ClientConfig = {
   },
   groups: [],
   defaultReport: "campaigns",
-  google: true
+  google: true,
+  currency: "UAH"
 };
 
 const UTACTIC: ClientConfig = {
@@ -92,7 +95,8 @@ const UTACTIC: ClientConfig = {
     { label: "EN разом", slugs: ["utactic-cpa-en", "utactic-think-en"] }
   ],
   defaultReport: "creatives",
-  google: false
+  google: false,
+  currency: "USD"
 };
 
 const CLIENTS = { looqme: LOOQME, utactic: UTACTIC } as const;

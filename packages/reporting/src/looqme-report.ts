@@ -60,7 +60,7 @@ export type MetricKey =
   | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate" | "revenue" | "roas";
 
 export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
-  { key: "spend", label: "Витрати", hint: "Витрати в гривнях (USD → UAH за курсом НБУ на дату витрати)" },
+  { key: "spend", label: "Витрати", hint: "Витрати у валюті звіту (інша валюта — за курсом НБУ на дату витрати)" },
   { key: "impressions", label: "Покази", hint: "Покази" },
   { key: "clicks", label: "Кліки", hint: "Meta: кліки за посиланням. Google: кліки" },
   { key: "ctr", label: "CTR", hint: "Кліки / покази" },
@@ -73,7 +73,7 @@ export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "hookRate", label: "Hook", hint: "Перегляди 3с / покази відео" },
   { key: "thruplays", label: "ThruPlay", hint: "Meta: перегляди до 15 с або до кінця" },
   { key: "holdRate", label: "Hold", hint: "ThruPlay / перегляди 3с" },
-  { key: "revenue", label: "Дохід", hint: "Meta: цінність покупок на сайті (як «Значення, покупки» в Ads Manager), у гривнях" },
+  { key: "revenue", label: "Дохід", hint: "Meta: цінність покупок на сайті (як «Значення, покупки» в Ads Manager)" },
   { key: "roas", label: "ROAS", hint: "Дохід / витрати Meta" }
 ];
 
@@ -603,22 +603,27 @@ export function leaves(root: Node): Array<{ node: Node; path: Node[] }> {
 const nf = (digits: number) => new Intl.NumberFormat("uk-UA", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const NF0 = nf(0), NF2 = nf(2);
 
+/** Display currency of this deployment (LOOQME hryvnia, UTactic dollars). Amounts are converted by the caller. */
+let CURRENCY = "₴";
+export function setDisplayCurrency(symbol: string): void { CURRENCY = symbol; }
+export function displayCurrency(): string { return CURRENCY; }
+
 export function formatMetric(node: Node, key: ColumnKey): string {
   const value = metricValue(node, key);
   if (key === "spend") {
-    const parts = [NF2.format(node.spendUah) + " ₴"];
+    const parts = [NF2.format(node.spendUah) + " " + CURRENCY];
     for (const [currency, amount] of node.unconverted) parts.push(NF2.format(amount) + " " + currency);
     return node.spendUah === 0 && node.unconverted.size ? parts.slice(1).join(" + ") : parts.join(" + ");
   }
   if (value === null) return "—";
   if (key.startsWith("ev:")) return Number.isInteger(value) ? NF0.format(value) : NF2.format(value);
-  if (key.startsWith("ce:")) return NF2.format(value) + " ₴";
+  if (key.startsWith("ce:")) return NF2.format(value) + " " + CURRENCY;
   switch (key) {
     case "impressions": case "clicks": case "views3s": case "thruplays": return NF0.format(value);
     case "results": return Number.isInteger(value) ? NF0.format(value) : NF2.format(value);
     case "ctr": case "cr": case "hookRate": case "holdRate": return NF2.format(value) + "%";
     case "roas": return NF2.format(value);
-    default: return NF2.format(value) + " ₴";
+    default: return NF2.format(value) + " " + CURRENCY;
   }
 }
 
