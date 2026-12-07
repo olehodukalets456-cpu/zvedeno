@@ -1,16 +1,13 @@
 name: Zvedeno hourly sync
 
 # Vercel Hobby cron can only run once a day (vercel.json keeps that as a backstop).
-# This job calls the same protected endpoint every hour. Requires repository
-# secret CRON_SECRET and variable ZVEDENO_BASE_URL (https://traffb.online).
+# This job calls each client's protected sync endpoint every hour.
+#   LOOQME:  secret CRON_SECRET,         variable ZVEDENO_BASE_URL    (https://traffb.online)
+#   UTactic: secret CRON_SECRET_UTACTIC, variable ZVEDENO_UTACTIC_URL (https://utactic.traffb.online)
 on:
   schedule:
     - cron: "11 * * * *"
   workflow_dispatch:
-
-concurrency:
-  group: zvedeno-sync
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -19,20 +16,36 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: looqme
+            secret: CRON_SECRET
+            url: ZVEDENO_BASE_URL
+            google: "true"
+          - client: utactic
+            secret: CRON_SECRET_UTACTIC
+            url: ZVEDENO_UTACTIC_URL
+            google: "false"
+    concurrency:
+      group: zvedeno-sync-${{ matrix.client }}
+      cancel-in-progress: false
     steps:
-      - name: Trigger production sync on the configured domain
+      - name: Trigger ${{ matrix.client }} sync
         env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          ZVEDENO_BASE_URL: ${{ vars.ZVEDENO_BASE_URL }}
+          CRON_SECRET: ${{ secrets[matrix.secret] }}
+          ZVEDENO_BASE_URL: ${{ vars[matrix.url] }}
+          WITH_GOOGLE: ${{ matrix.google }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$CRON_SECRET" ] || [ -z "$ZVEDENO_BASE_URL" ]; then
-            echo "Configure CRON_SECRET and ZVEDENO_BASE_URL in this repository before manual sync."
-            exit 1
+            echo "${{ matrix.client }}: ${{ matrix.secret }} / ${{ matrix.url }} not configured, skipping."
+            exit 0
           fi
           if [[ ! "$ZVEDENO_BASE_URL" =~ ^https://[a-zA-Z0-9.-]+$ ]]; then
-            echo "ZVEDENO_BASE_URL must be an HTTPS origin without path or trailing slash"
+            echo "Base URL must be an HTTPS origin without path or trailing slash"
             exit 1
           fi
           call() {
@@ -48,5 +61,7 @@ jobs:
             remaining=$(echo "$body" | jq -r '.remaining // 0')
             [ "$remaining" = "0" ] && break
           done
-          body=$(call google)
-          echo "google: $body"
+          if [ "$WITH_GOOGLE" = "true" ]; then
+            body=$(call google)
+            echo "google: $body"
+          fi
