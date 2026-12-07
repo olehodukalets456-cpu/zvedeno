@@ -283,3 +283,9 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 
 .ktAdLink { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--kt-line-2, #2c3340); border-radius: 4px; font-size: 11px; color: var(--kt-accent, #4ade80); text-decoration: none; white-space: nowrap; vertical-align: middle; }
 .ktAdLink:hover { background: var(--kt-panel-2, #1b1f27); }
+/* Resizable name columns; the post link stays visible when the name is cut. */
+.ktResize { position: absolute; top: 0; right: -3px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; touch-action: none; }
+.ktResize::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 2px; border-radius: 1px; background: var(--kt-line-2, #363d4a); }
+.ktResize:hover::after { background: var(--kt-accent, #4ade80); }
+.ktTable td.ktName .ktLabel:has(+ .ktAdLink) { display: inline-block; max-width: calc(100% - 110px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ktTable td.ktName .ktAdLink { display: inline-block; }

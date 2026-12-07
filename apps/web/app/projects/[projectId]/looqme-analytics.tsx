@@ -14,7 +14,7 @@ import { canManageWorkspace, currentWorkspaceAccess, type CurrentWorkspaceUser }
 import { loadUahRates } from "../../../lib/fx";
 import { SignOutButton } from "../../components/sign-out-button";
 import { DirectionSwitcher } from "../../dashboard/direction-switcher";
-import { AutoSubmitForm, FilterAdd, TreeController } from "../../dashboard/report-client";
+import { AutoSubmitForm, ColumnResizer, FilterAdd, TreeController } from "../../dashboard/report-client";
 import { Overview, type BarPoint, type Kpi } from "../../dashboard/overview";
 import "../../dashboard/report.css";
 
@@ -655,6 +655,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         Рядки, де змішано напрями з різними результатами ({Array.from(tree.resultTypes.keys()).join(", ")}), показують розбивку замість суми. Щоб бачити суму по кожному, додай групування «Напрям».
       </div>}
       <TreeController tableId="kt-report" />
+      <ColumnResizer tableId="kt-report" />
     </main>;
   } finally {
     await pool.end();

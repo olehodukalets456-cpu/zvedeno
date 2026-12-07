@@ -135,3 +135,66 @@ export function FilterAdd({ fields, ops }: { fields: Array<{ id: string; label: 
     </form>
   </details>;
 }
+
+/**
+ * Drag the right edge of a name column header to resize it; double-click resets.
+ * Widths persist in this browser per column position.
+ */
+export function ColumnResizer({ tableId }: { tableId: string }) {
+  useEffect(() => {
+    const table = document.getElementById(tableId);
+    if (!table) return;
+    const KEY = "kt-col-widths";
+    const read = (): Record<string, number> => {
+      try { const v = JSON.parse(localStorage.getItem(KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+    };
+    const save = (widths: Record<string, number>) => { try { localStorage.setItem(KEY, JSON.stringify(widths)); } catch { /* private mode */ } };
+    const style = document.createElement("style");
+    document.head.appendChild(style);
+    const apply = (widths: Record<string, number>) => {
+      style.textContent = Object.entries(widths)
+        .filter(([, w]) => Number.isFinite(w) && w >= 80 && w <= 2000)
+        .map(([i, w]) => `#${tableId} tr > .ktName:nth-child(${Number(i) + 1}):not([colspan]) { width: ${w}px; min-width: ${w}px; max-width: ${w}px; }`)
+        .join("\n");
+    };
+    let widths = read();
+    apply(widths);
+    const handles: HTMLElement[] = [];
+    table.querySelectorAll<HTMLTableCellElement>("thead th.ktName").forEach((th) => {
+      const index = th.cellIndex;
+      const handle = document.createElement("span");
+      handle.className = "ktResize";
+      handle.title = "Потягніть, щоб змінити ширину; подвійний клік — скинути";
+      handle.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        const startX = event.clientX;
+        const startW = th.getBoundingClientRect().width;
+        handle.setPointerCapture(event.pointerId);
+        const move = (e: PointerEvent) => {
+          widths = { ...widths, [index]: Math.round(Math.min(2000, Math.max(80, startW + e.clientX - startX))) };
+          apply(widths);
+        };
+        const up = () => {
+          handle.removeEventListener("pointermove", move);
+          handle.removeEventListener("pointerup", up);
+          save(widths);
+        };
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+      });
+      handle.addEventListener("click", (event) => event.stopPropagation());
+      handle.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        const next = { ...widths };
+        delete next[index];
+        widths = next;
+        apply(widths);
+        save(widths);
+      });
+      th.appendChild(handle);
+      handles.push(handle);
+    });
+    return () => { handles.forEach((h) => h.remove()); style.remove(); };
+  }, [tableId]);
+  return null;
+}
