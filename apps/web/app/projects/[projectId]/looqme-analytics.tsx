@@ -91,6 +91,12 @@ function groupPatch(dims: Dim[]): Record<string, string | null> {
 
 const isEventColumn = (key: string) => /^(ev|ce):.{1,120}$/.test(key);
 
+/** Google video ads: the YouTube video itself is public, so anyone can watch the creative. */
+function youtubeLink(thumb: string | null): { link?: string; linkRank?: number } {
+  const id = thumb?.match(/^https:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//)?.[1];
+  return id ? { link: "https://www.youtube.com/watch?v=" + id, linkRank: 4 } : {};
+}
+
 function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
   const badge = node.sources.size === 1 && (node.dim === "campaign" || node.dim === "creative" || node.dim === "adGroup")
     ? (node.sources.has("meta") ? "M" : "G") : node.sources.size === 2 && node.dim === "creative" ? "MG" : null;
@@ -101,8 +107,8 @@ function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
     {badge && <span className={"ktSrc ktSrc" + badge}>{badge}</span>}
     <span className="ktLabel" title={node.label}>{node.label}</span>
     {node.dim === "creative" && node.link && <a className="ktAdLink" href={node.link} target="_blank" rel="noopener noreferrer"
-      title={node.linkRank === 3 ? "Відкрити пост в Instagram" : node.linkRank === 2 ? "Відкрити рекламний допис у Facebook" : "Відкрити оголошення в Ads Manager"}>
-      {node.linkRank === 3 ? "IG ↗" : node.linkRank === 2 ? "FB ↗" : "AM ↗"}</a>}
+      title={node.linkRank === 4 ? "Відкрити відео на YouTube" : node.linkRank === 3 ? "Відкрити пост в Instagram" : node.linkRank === 2 ? "Відкрити рекламний допис у Facebook" : "Відкрити оголошення в Ads Manager"}>
+      {node.linkRank === 4 ? "YT ↗" : node.linkRank === 3 ? "IG ↗" : node.linkRank === 2 ? "FB ↗" : "AM ↗"}</a>}
   </>;
 }
 
@@ -306,7 +312,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           campaign: item.campaign_name, adGroup: item.ad_group_name || "—", creative,
           keyword: item.keyword_text || "", searchTerm: item.search_term || "",
           format: videoFormat("google", item.campaign_name, creative, item.format),
-          image: item.media_url, spend: item.spend, currency: item.currency,
+          image: item.media_url, ...youtubeLink(item.media_url), spend: item.spend, currency: item.currency,
           impressions: item.impressions, clicks: item.clicks,
           events: googleEvents(item.conv), views3s: null, thruplays: null
         });
