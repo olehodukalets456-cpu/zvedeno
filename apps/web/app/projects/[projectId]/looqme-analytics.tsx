@@ -169,6 +169,8 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     );
     const available = projectResult.rows.filter((p) => SLUGS.has(p.slug) && (!share || share.projectSlugs.includes(p.slug)))
       .sort((a, b) => ORDER.indexOf(a.slug) - ORDER.indexOf(b.slug));
+    // A fresh client has no directions until Facebook is connected: send the owner there instead of a 404.
+    if (!available.length && unified && !share && !dashboard) redirect("/setup");
     if (!available.length) notFound();
     const requested = single(query.projects).split(",").filter(Boolean);
     const requestedAvailable = available.filter((p) => requested.includes(p.slug));
