@@ -199,8 +199,19 @@ const FULL_INSIGHT_FIELDS = [
 // Standard events such as StartTrial / Subscribe / Contact come only in
 // "conversions"; "results" is Ads Manager's own Results column (e.g. Instagram
 // profile visits). Tried first; if Meta rejects a field the next set is used.
-const RESULTS_INSIGHT_FIELDS = FULL_INSIGHT_FIELDS + ",conversions,conversion_values,results";
-const CONVERSIONS_INSIGHT_FIELDS = FULL_INSIGHT_FIELDS + ",conversions,conversion_values";
+/**
+ * What the reports actually read. Daily ad-level insights with every field
+ * (rankings, per-percentile video, unique counts, cost_per_* that we derive
+ * ourselves) took Meta 3–4 minutes for one week of a 600-ad account, which
+ * does not fit a 300 s function. Results/conversions/values stay.
+ */
+const LEAN_INSIGHT_FIELDS = [
+  "date_start", "date_stop", "account_id", "account_name", "campaign_id", "campaign_name",
+  "adset_id", "adset_name", "ad_id", "ad_name", "spend", "impressions", "clicks", "inline_link_clicks",
+  "actions", "action_values", "video_play_actions", "video_thruplay_watched_actions"
+].join(",");
+const RESULTS_INSIGHT_FIELDS = LEAN_INSIGHT_FIELDS + ",conversions,conversion_values,results";
+const CONVERSIONS_INSIGHT_FIELDS = LEAN_INSIGHT_FIELDS + ",conversions,conversion_values";
 
 const VALUE_INSIGHT_FIELDS = [
   "date_start",

@@ -283,7 +283,8 @@ export async function GET(request: NextRequest) {
       console.error("LOOQME auto-provisioning failed after Meta OAuth", setupError);
     }
 
-    const response = NextResponse.redirect(appUrl(request, "/setup/accounts", {
+    // Directions ready → straight to the report; otherwise show what was found.
+    const response = NextResponse.redirect(looqmeReady ? appUrl(request, "/dashboard", {}) : appUrl(request, "/setup/accounts", {
       meta: "connected",
       ...(looqmeReady ? { looqme: "prepared" } : {}),
       accounts: String(discovery.accounts.length),

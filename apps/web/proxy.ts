@@ -99,7 +99,9 @@ function forbiddenResponse(request: NextRequest): NextResponse {
 const RETIRED_API = [
   /^\/api\/projects\/[^/]+\/(ai-analyze|manual-metrics|manual-values|report-builder|share|sync)\/?$/,
   /^\/api\/reports(\/|$)/,
-  /^\/api\/integrations\/google\//
+  /^\/api\/integrations\/google\//,
+  // Manual project creation from the old tool: directions are provisioned from the client config.
+  /^\/api\/projects\/?$/
 ];
 const RETIRED_PAGES = [
   /^\/projects\/[^/]+\/?$/,
