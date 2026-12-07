@@ -271,3 +271,6 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .dbForm fieldset { flex-wrap: wrap; }
 .dbEvents { flex-basis: 100%; max-width: 900px; }
 .dbForm .ktBtnAccent { margin-left: 0; height: 32px; }
+
+/* combined market views (UA / EN) next to directions */
+.looqmeGroupTab { border: 1px dashed rgba(62,207,142,.45) !important; }

@@ -1,3 +1,4 @@
+import { CLIENT } from "@zvedeno/classification";
 import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { createDatabase, users, workspaceMembers, workspaces } from "@zvedeno/database";
@@ -62,7 +63,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             <div className="eyebrow">SECURE WORKSPACE</div>
             <h1>Вхід у Zvedeno.</h1>
             <p>
-              Аналітика LOOQME: кампанії, креативи, Meta та Google Ads в одному кабінеті.
+              {CLIENT.tagline}
               Для першого входу достатньо підтвердити email кодом із листа.
             </p>
             {ownerNeedsActivation && (

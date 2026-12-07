@@ -4,9 +4,10 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 export type DirectionOption = { slug:string; name:string };
-type Props = { options:DirectionOption[]; selected:string[]; basePath?:string };
+export type DirectionGroup = { label:string; slugs:string[] };
+type Props = { options:DirectionOption[]; selected:string[]; basePath?:string; groups?:DirectionGroup[] };
 
-export function DirectionSwitcher({options,selected,basePath="/dashboard"}:Props){
+export function DirectionSwitcher({options,selected,basePath="/dashboard",groups=[]}:Props){
   const router=useRouter();
   const searchParams=useSearchParams();
   const [working,startTransition]=useTransition();
@@ -30,7 +31,7 @@ export function DirectionSwitcher({options,selected,basePath="/dashboard"}:Props
   function toggle(slug:string){
     setDraft(current=>current.includes(slug)?current.filter(s=>s!==slug):[...current,slug]);
   }
-  return <section className="looqmeProjectControls" aria-label="Перемикання напрямів LOOQME">
+  return <section className="looqmeProjectControls" aria-label="Перемикання напрямів">
     <div className="looqmeProjectNav">
       <span className="looqmeProjectLabel">НАПРЯМИ</span>
       {options.map(item=><button type="button" key={item.slug}
@@ -38,6 +39,12 @@ export function DirectionSwitcher({options,selected,basePath="/dashboard"}:Props
         className={"looqmeProjectTab "+(selected.length===1&&selected.includes(item.slug)?"selected":"")}
         disabled={working}
         onClick={()=>selectProjects([item.slug])}>{item.name}</button>)}
+      {groups.map(group=>{
+        const active=group.slugs.length===selected.length&&group.slugs.every(s=>selected.includes(s));
+        return <button type="button" key={group.label} aria-pressed={active}
+          className={"looqmeProjectTab looqmeGroupTab "+(active?"selected":"")}
+          disabled={working} onClick={()=>selectProjects(group.slugs)}>{group.label}</button>;
+      })}
       <button type="button" aria-pressed={all} className={"looqmeProjectTab "+(all?"selected":"")}
         disabled={working} onClick={()=>selectProjects(slugs)}>Усі разом</button>
       <button type="button" aria-expanded={multi} className={"looqmeProjectTab looqmeMultiTrigger "+(multi?"selected":"")}

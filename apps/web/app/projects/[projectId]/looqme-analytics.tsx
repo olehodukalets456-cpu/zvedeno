@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { Fragment, Suspense, type ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
+import { CLIENT } from "@zvedeno/classification";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
-  dateRange, directionResult, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  dateRange, defaultColumns, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
   matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
@@ -26,13 +27,18 @@ export type ShareContext = { token: string; workspaceId: string; label: string; 
 export type DashboardContext = { id: string; name: string; query: string; canEdit: boolean };
 type Props = { projectId?: string; unified?: boolean; query: Query; share?: ShareContext; dashboard?: DashboardContext };
 
-const ORDER = ["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"] as const;
+// Directions of this deployment's client, in display order.
+const ORDER: string[] = CLIENT.id === "looqme"
+  ? ["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"]
+  : CLIENT.directions.map((d) => d.slug);
 const SLUGS = new Set<string>(ORDER);
 const GOOGLE_ONLY: Dim[] = ["keyword", "searchTerm"];
 const MAX_GROUPS = 4;
 const GROUP_PARAMS = ["group1", "group2", "group3", "group4"] as const;
 // "account" is not offered: LOOQME has exactly one Meta and one Google account.
-const GROUPABLE: Dim[] = ["campaign", "adGroup", "creative", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"];
+const GROUPABLE: Dim[] = CLIENT.google
+  ? ["campaign", "adGroup", "creative", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"]
+  : ["campaign", "adGroup", "creative", "project", "date", "month", "weekday", "format", "resultType"];
 
 const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean }> = [
   { id: "campaigns", label: "Кампанії", dims: ["campaign"] },
@@ -40,10 +46,13 @@ const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean;
   { id: "creatives", label: "Креативи", dims: ["creative"] },
   { id: "days", label: "Дні", dims: ["date"] },
   { id: "months", label: "Місяці", dims: ["month"] },
+  { id: "creative_months", label: "Креатив × місяць", dims: ["creative", "month"] },
   { id: "directions", label: "Напрями", dims: ["project"] },
   { id: "sources", label: "Джерела", dims: ["source"] },
-  { id: "keywords", label: "Ключі", dims: ["keyword"], google: true },
-  { id: "search_terms", label: "Пошукові запити", dims: ["searchTerm"], google: true },
+  ...(CLIENT.google ? [
+    { id: "keywords", label: "Ключі", dims: ["keyword"] as Dim[], google: true },
+    { id: "search_terms", label: "Пошукові запити", dims: ["searchTerm"] as Dim[], google: true }
+  ] : []),
   { id: "video", label: "Відео", dims: ["creative"], video: true }
 ];
 const LEGACY_REPORT: Record<string, string> = {
@@ -159,7 +168,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
       unified ? [workspaceId, ORDER] : [projectId, workspaceId]
     );
     const available = projectResult.rows.filter((p) => SLUGS.has(p.slug) && (!share || share.projectSlugs.includes(p.slug)))
-      .sort((a, b) => ORDER.indexOf(a.slug as typeof ORDER[number]) - ORDER.indexOf(b.slug as typeof ORDER[number]));
+      .sort((a, b) => ORDER.indexOf(a.slug) - ORDER.indexOf(b.slug));
     if (!available.length) notFound();
     const requested = single(query.projects).split(",").filter(Boolean);
     const requestedAvailable = available.filter((p) => requested.includes(p.slug));
@@ -170,7 +179,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
 
     // ── Report definition (Keitaro-style: a preset tab + freely editable groupings) ──
     const reportId = LEGACY_REPORT[single(query.report)] ?? single(query.report);
-    const report = REPORTS.find((r) => r.id === reportId) ?? REPORTS[0]!;
+    const report = REPORTS.find((r) => r.id === reportId) ?? REPORTS.find((r) => r.id === CLIENT.defaultReport) ?? REPORTS[0]!;
     const isDim = (x: string): x is Dim => (GROUPABLE as string[]).includes(x);
     const customDims = [...GROUP_PARAMS.map((name) => single(query[name])), single(query.addGroup)]
       .filter(isDim).filter((x, i, arr) => arr.indexOf(x) === i).slice(0, MAX_GROUPS);
@@ -179,19 +188,17 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const view: "flat" | "tree" = single(query.view) === "tree" ? "tree" : "flat";
     const googleOnly = dims.some((d) => GOOGLE_ONLY.includes(d));
     const requestedSource = single(query.source);
-    const source = googleOnly ? "google" : requestedSource === "meta" || requestedSource === "google" ? requestedSource : "all";
+    const source = !CLIENT.google ? "meta" : googleOnly ? "google" : requestedSource === "meta" || requestedSource === "google" ? requestedSource : "all";
     const period = resolvePeriod(single(query.range) || "last7", kyivDate(), single(query.from), single(query.to));
     // Dashboards compare with the previous period of the same length.
     const periodDays = dateRange(period.from, period.to);
     const queryFrom = dashboard ? shiftDate(period.from, -periodDays.length) : period.from;
     const chosen = all(query.cols).filter((c) => METRICS.some((m) => m.key === c) || isEventColumn(c)) as ColumnKey[];
-    // THINK is judged by new subscribers on each platform and their price.
-    const THINK_COLUMNS: ColumnKey[] = ["spend", "impressions", "clicks", "ctr", "cpm",
-      "ev:ig_follows", "ce:ig_follows", "ev:yt_subscribers", "ce:yt_subscribers", "ev:ig_profile_visit", "results", "cpa"];
-    const thinkOnly = selected.length === 1 && selected[0]!.slug === "looqme-think";
+    // Each direction opens with what it is judged by (e.g. THINK: subscribers and their price; CPA: revenue, ROAS).
+    const directionColumns = defaultColumns(selectedSlugs);
     const columns: ColumnKey[] = chosen.length
       ? [...METRICS.map((m) => m.key).filter((k) => chosen.includes(k)), ...chosen.filter(isEventColumn)]
-      : report.video ? VIDEO_METRICS : thinkOnly ? THINK_COLUMNS : DEFAULT_METRICS;
+      : report.video ? VIDEO_METRICS : directionColumns ?? DEFAULT_METRICS;
     const sortParam = single(query.sort);
     const explicitSort = sortParam !== "";
     const dimSort = /^d[0-3]$/.test(sortParam) ? Number(sortParam.slice(1)) : null;
@@ -208,7 +215,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
        ORDER BY finished_at DESC NULLS LAST LIMIT 1`, [selectedIds]);
     const customNames = lastMeta.rows[0]?.names ?? {};
 
-    type Row = Omit<Fact, "spendUah" | "results" | "resultType"> & { slug: string; events: Record<string, number> };
+    type Row = Omit<Fact, "spendUah" | "results" | "resultType"> & { slug: string; events: Record<string, number>; revenue?: number };
     const rows: Row[] = [];
 
     // ── Meta: ad × day facts ──
@@ -252,6 +259,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           // Link clicks, as in Ads Manager's CPC. "clicks" also counts likes and profile taps.
           clicks: optionalNumber(m.inline_link_clicks) ?? 0,
           events: metaEvents(m, customNames),
+          revenue: metaRevenue(m),
           views3s, thruplays: views3s === null ? null : optionalNumber(m["video_thruplay.video_view"]) ?? 0
         });
       }
@@ -268,7 +276,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
     const googleStatus = await pool.query<{ status: string; last_sync_at: Date | null; last_error: string | null }>(
       "SELECT status,last_sync_at,last_error FROM google_ads_auth WHERE workspace_id=$1 ORDER BY updated_at DESC NULLS LAST LIMIT 1",
       [workspaceId]).catch(() => ({ rows: [] as Array<{ status: string; last_sync_at: Date | null; last_error: string | null }> }));
-    if (source !== "meta" && googleReady) {
+    if (CLIENT.google && source !== "meta" && googleReady) {
       const google = await pool.query<{
         date: string; customer_id: string; campaign_name: string; ad_group_name: string | null; project_name: string; project_slug: string;
         ad_name: string | null; creative_name: string | null; keyword_text: string | null; search_term: string | null;
@@ -315,6 +323,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         const result = resultBySlug.get(r.slug);
         return {
           ...r, spendUah: rate === null ? null : r.spend * rate,
+          revenueUah: rate === null ? 0 : (r.revenue ?? 0) * rate,
           results: result ? rowResult(result, r.events) : null,
           resultParts: result ? rowResultParts(result, r.events) : {},
           resultType: result?.label ?? "—"
@@ -430,7 +439,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
       {unified && !share && <>
         <header className="ktTop">
           <Link className="ktBrand" href="/dashboard">Zvedeno</Link>
-          <span className="ktTopTitle">LOOQME · Traffic</span>
+          <span className="ktTopTitle">{CLIENT.brand}</span>
           <nav className="ktTopNav ktTopNavMain">
             <Link className={dashboard ? "" : "isActive"} href="/dashboard">Звіт</Link>
             <Link className={dashboard ? "isActive" : ""} href="/dashboards">Дашборди</Link>
@@ -444,7 +453,8 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           <SignOutButton className="ktLinkButton" />
         </header>
         {!dashboard && <Suspense fallback={<div className="ktBar">Напрями</div>}>
-          <DirectionSwitcher options={available.map((p) => ({ slug: p.slug, name: p.name }))} selected={selectedSlugs} />
+          <DirectionSwitcher options={available.map((p) => ({ slug: p.slug, name: p.name }))} selected={selectedSlugs}
+            groups={CLIENT.groups.map((g) => ({ label: g.label, slugs: g.slugs.filter((slug) => available.some((p) => p.slug === slug)) })).filter((g) => g.slugs.length)} />
         </Suspense>}
       </>}
 
@@ -474,11 +484,11 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           <input type="hidden" name="projects" value={selectedSlugs.join(",")} />
           <button className="ktBtn" type="submit" title={"Останнє оновлення: " + kyivTime(lastMeta.rows[0]?.at)}>↻ Meta</button>
         </form>}
-        {canManage && status && <form action="/api/integrations/google-ads/sync" method="post">
+        {CLIENT.google && canManage && status && <form action="/api/integrations/google-ads/sync" method="post">
           <input type="hidden" name="projects" value={selectedSlugs.join(",")} />
           <button className="ktBtn" type="submit" title={"Останнє оновлення: " + kyivTime(status.last_sync_at)}>↻ Google</button>
         </form>}
-        {canManage && !status && <Link className="ktBtn" href="/api/integrations/google-ads/connect">Підключити Google</Link>}
+        {CLIENT.google && canManage && !status && <Link className="ktBtn" href="/api/integrations/google-ads/connect">Підключити Google</Link>}
         {canManage && <Link className="ktBtn ktBtnAccent" href={"/dashboard/shares?projects=" + selectedSlugs.join(",")}>Поділитись</Link>}
       </nav>
 
@@ -495,11 +505,11 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         <input type="date" name="from" defaultValue={period.from} aria-label="Від" />
         <span className="ktDash">—</span>
         <input type="date" name="to" defaultValue={period.to} aria-label="До" />
-        <select name="source" defaultValue={source} disabled={googleOnly} aria-label="Джерело">
+        {CLIENT.google && <select name="source" defaultValue={source} disabled={googleOnly} aria-label="Джерело">
           <option value="all">Meta + Google</option>
           <option value="meta">Meta Ads</option>
           <option value="google">Google Ads</option>
-        </select>
+        </select>}
         {googleOnly && <input type="hidden" name="source" value="google" />}
         <input type="search" name="search" defaultValue={single(query.search)} placeholder="Пошук: кампанія, креатив, ключ…" aria-label="Пошук" />
         <details className="ktCols">
@@ -570,7 +580,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         <span>{period.from} — {period.to}</span>
         <span title="Що рахується в колонці «Результати»">Результат: {definitions.map(([name, label]) => (selected.length > 1 ? name + " — " : "") + label).join(" · ")}</span>
         <span>Meta: {kyivTime(lastMeta.rows[0]?.at)}</span>
-        <span>Google: {kyivTime(status?.last_sync_at)}</span>
+        {CLIENT.google && <span>Google: {kyivTime(status?.last_sync_at)}</span>}
         {usdToday && <span title="Офіційний курс НБУ; кожен день витрат конвертується за своїм курсом">1 $ = {usdToday.toFixed(2)} ₴</span>}
         {!flat && <span className="ktBarActions">
           <button type="button" data-tree-all="open">Розгорнути все</button>

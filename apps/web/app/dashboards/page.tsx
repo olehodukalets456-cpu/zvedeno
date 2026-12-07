@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { LOOQME_PROJECTS } from "@zvedeno/classification";
+import { CLIENT, LOOQME_PROJECTS } from "@zvedeno/classification";
 import { createDatabase } from "@zvedeno/database";
 import { DIM_LABELS, EVENTS, PRESETS, type Dim } from "@zvedeno/reporting/looqme-report";
 import { canEditReports, canManageWorkspace, currentWorkspaceAccess } from "../../lib/auth/workspace-user";
@@ -48,7 +48,7 @@ export default async function DashboardsPage({ searchParams }: { searchParams: P
   return <main className="kt">
     <header className="ktTop">
       <Link className="ktBrand" href="/dashboard">Zvedeno</Link>
-      <span className="ktTopTitle">LOOQME · Traffic</span>
+      <span className="ktTopTitle">{CLIENT.brand}</span>
       <nav className="ktTopNav ktTopNavMain">
         <Link href="/dashboard">Звіт</Link>
         <Link className="isActive" href="/dashboards">Дашборди</Link>

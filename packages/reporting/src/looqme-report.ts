@@ -49,13 +49,15 @@ export type Fact = {
   resultParts?: Record<string, number>;
   views3s: number | null;
   thruplays: number | null;
+  /** Purchase value converted to UAH (Meta "Значення, покупки"). */
+  revenueUah?: number;
   /** Every conversion event of this row, keyed by event id (see EVENTS). */
   events?: Record<string, number>;
 };
 
 export type MetricKey =
   | "spend" | "impressions" | "clicks" | "ctr" | "cpc" | "cpm"
-  | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate";
+  | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate" | "revenue" | "roas";
 
 export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "spend", label: "Витрати", hint: "Витрати в гривнях (USD → UAH за курсом НБУ на дату витрати)" },
@@ -70,7 +72,9 @@ export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "views3s", label: "Перегл. 3с", hint: "Meta: перегляди відео ≥3 с" },
   { key: "hookRate", label: "Hook", hint: "Перегляди 3с / покази відео" },
   { key: "thruplays", label: "ThruPlay", hint: "Meta: перегляди до 15 с або до кінця" },
-  { key: "holdRate", label: "Hold", hint: "ThruPlay / перегляди 3с" }
+  { key: "holdRate", label: "Hold", hint: "ThruPlay / перегляди 3с" },
+  { key: "revenue", label: "Дохід", hint: "Meta: цінність покупок на сайті (як «Значення, покупки» в Ads Manager), у гривнях" },
+  { key: "roas", label: "ROAS", hint: "Дохід / витрати Meta" }
 ];
 
 /** Static metric or a dynamic event column: "ev:<eventId>" (count) / "ce:<eventId>" (cost per event). */
@@ -114,7 +118,11 @@ const DIRECTION_DEFAULTS: Record<string, ResultRule> = {
   "looqme-getbuzz": PIXEL_EVENTS.COMPLETE_REGISTRATION!,
   "looqme-hub": { label: "Ліди", keys: ["action.offsite_conversion.fb_pixel_lead", "action.onsite_conversion.lead_grouped", "action.lead"] },
   "looqme-reports": { label: "Ліди", keys: ["action.offsite_conversion.fb_pixel_lead", "action.onsite_conversion.lead_grouped", "action.lead"] },
-  "looqme-think": GOALS.LINK_CLICKS!
+  "looqme-think": GOALS.LINK_CLICKS!,
+  "utactic-cpa-ua": PIXEL_EVENTS.PURCHASE!,
+  "utactic-cpa-en": PIXEL_EVENTS.PURCHASE!,
+  "utactic-sms": GOALS.CONVERSATIONS!,
+  "utactic-job": { label: "Ліди", keys: ["action.lead", "action.onsite_conversion.lead_grouped", "action.offsite_conversion.fb_pixel_lead"] }
 };
 
 export type PromotedObject = { custom_event_type?: string; custom_conversion_id?: string | number } | null | undefined;
@@ -188,10 +196,22 @@ export const EVENTS: EventDef[] = [
   { id: "contact", label: "Контакти", names: /contact|контакт/i,
     meta: ["action.contact_website", "action.contact_total", "action.offsite_conversion.fb_pixel_contact"] },
   { id: "purchase", label: "Покупки", names: /purchase|покуп|оплат/i,
-    meta: ["action.offsite_conversion.fb_pixel_purchase", "action.omni_purchase", "action.purchase"] },
+    meta: ["action.offsite_conversion.fb_pixel_purchase", "action.omni_purchase", "action.purchase"],
+    metaPattern: /^(?:action|result)\.(?:offsite_conversion\.fb_pixel_purchase|omni_purchase|purchase)$/ },
   { id: "messaging", label: "Діалоги", names: /message|чат|діалог/i,
-    meta: ["action.onsite_conversion.messaging_conversation_started_7d"] }
+    meta: ["action.onsite_conversion.messaging_conversation_started_7d"],
+    metaPattern: /^(?:action|result)\.onsite_conversion\.messaging_conversation_started_7d$/ }
 ];
+
+/** Purchase value keys in priority order (website purchases first, like Ads Manager). */
+const REVENUE_KEYS = ["action_value.offsite_conversion.fb_pixel_purchase", "action_value.omni_purchase", "action_value.purchase"];
+export function metaRevenue(metrics: Record<string, unknown>): number {
+  for (const key of REVENUE_KEYS) {
+    const value = optionalNumber(metrics[key]);
+    if (value !== null) return value;
+  }
+  return 0;
+}
 const EVENT_BY_ID = new Map(EVENTS.map((event) => [event.id, event]));
 
 /** Platform whose spend pays for an event (null = both). */
@@ -286,8 +306,34 @@ const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; m
   "looqme-think": { label: "Підписники", candidates: ["ig_follows", "yt_subscribers"], mode: "sum",
     fallback: ["readers", "ig_profile_visit", "view_content", "landing"] },
   "looqme-hub": { label: "Ліди / реєстрації", candidates: ["lead", "registration"], mode: "perRow" },
-  "looqme-reports": { label: "Ліди / реєстрації", candidates: ["lead", "registration"], mode: "perRow" }
+  "looqme-reports": { label: "Ліди / реєстрації", candidates: ["lead", "registration"], mode: "perRow" },
+  // UTactic
+  "utactic-cpa-ua": { label: "Покупки", candidates: ["purchase"], mode: "first" },
+  "utactic-cpa-en": { label: "Покупки", candidates: ["purchase"], mode: "first" },
+  "utactic-sms": { label: "Діалоги", candidates: ["messaging"], mode: "first" },
+  "utactic-think-ua": { label: "Відвідування профілю IG", candidates: ["ig_profile_visit"], mode: "first" },
+  "utactic-think-en": { label: "Відвідування профілю IG", candidates: ["ig_profile_visit"], mode: "first" },
+  "utactic-job": { label: "Ліди", candidates: ["lead"], mode: "first" }
 };
+
+/** Columns opened by default for a direction (what the client tracks there). */
+export const DIRECTION_COLUMNS: Record<string, ColumnKey[]> = {
+  "utactic-cpa-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "roas", "ev:messaging", "ce:messaging"],
+  "utactic-cpa-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "roas", "ev:messaging", "ce:messaging"],
+  "utactic-sms": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:purchase", "ce:purchase", "revenue", "roas"],
+  "utactic-think-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:ig_follows", "ce:ig_follows", "ev:messaging", "ce:messaging"],
+  "utactic-think-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:ig_follows", "ce:ig_follows", "ev:messaging", "ce:messaging"],
+  "utactic-job": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa"],
+  "looqme-think": ["spend", "impressions", "clicks", "ctr", "cpm", "ev:ig_follows", "ce:ig_follows", "ev:yt_subscribers", "ce:yt_subscribers", "ev:ig_profile_visit", "results", "cpa"]
+};
+/** Columns for several directions at once: the union of what each tracks, in a stable order. */
+export function defaultColumns(slugs: string[]): ColumnKey[] | null {
+  const sets = slugs.map((slug) => DIRECTION_COLUMNS[slug]).filter((cols): cols is ColumnKey[] => !!cols);
+  if (!sets.length || sets.length !== slugs.length) return null;
+  const out: ColumnKey[] = [];
+  for (const cols of sets) for (const col of cols) if (!out.includes(col)) out.push(col);
+  return out;
+}
 
 /**
  * Picks the result definition of a direction from the data itself: the first
@@ -430,6 +476,7 @@ export type Node = {
   views3s: number;
   videoImpressions: number;
   thruplays: number;
+  revenueUah: number;
   events: Map<string, number>;
   /** UAH spend per platform, so a Meta-only event is never priced with Google spend. */
   spendBySource: Record<Channel, number>;
@@ -441,7 +488,7 @@ function emptyNode(id: string, label: string, depth: number, dim: Dim | null): N
     id, label, depth, dim, image: null, sources: new Set(), count: 0,
     spendUah: 0, unconverted: new Map(), spendOriginal: new Map(),
     impressions: 0, clicks: 0, results: 0, resultTypes: new Map(), resultParts: new Map(),
-    views3s: 0, videoImpressions: 0, thruplays: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
+    views3s: 0, videoImpressions: 0, thruplays: 0, revenueUah: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
   };
 }
 
@@ -460,6 +507,7 @@ function add(node: Node, fact: Fact): void {
   }
   if (fact.views3s !== null) { node.views3s += fact.views3s; node.videoImpressions += fact.impressions; }
   if (fact.thruplays !== null) node.thruplays += fact.thruplays;
+  node.revenueUah += fact.revenueUah ?? 0;
   for (const [id, value] of Object.entries(fact.events ?? {})) node.events.set(id, (node.events.get(id) ?? 0) + value);
   if (!node.image && fact.image) node.image = fact.image;
 }
@@ -513,6 +561,8 @@ export function metricValue(node: Node, key: ColumnKey): number | null {
     case "hookRate": return ratio(node.videoImpressions ? node.views3s * 100 : null, node.videoImpressions);
     case "thruplays": return node.videoImpressions ? node.thruplays : null;
     case "holdRate": return ratio(node.views3s ? node.thruplays * 100 : null, node.views3s);
+    case "revenue": return node.revenueUah;
+    case "roas": return money === null ? null : ratio(node.revenueUah, node.spendBySource.meta);
     default: return null;
   }
 }
@@ -567,6 +617,7 @@ export function formatMetric(node: Node, key: ColumnKey): string {
     case "impressions": case "clicks": case "views3s": case "thruplays": return NF0.format(value);
     case "results": return Number.isInteger(value) ? NF0.format(value) : NF2.format(value);
     case "ctr": case "cr": case "hookRate": case "holdRate": return NF2.format(value) + "%";
+    case "roas": return NF2.format(value);
     default: return NF2.format(value) + " ₴";
   }
 }

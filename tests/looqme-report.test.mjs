@@ -169,3 +169,23 @@ test("results show what they consist of", () => {
   assert.equal(R.resultPartsLabel(node), "Ліди 3 · Реєстрації 2");
   assert.equal(R.resultPartsLabel(R.pivot([f({ lead: 3 }, 3)], [])), "Ліди");
 });
+
+test("UTactic: campaign names → directions; revenue and ROAS like Ads Manager", async () => {
+  const { classifyFor } = await import("../packages/classification/src/looqme.ts");
+  const c = (n) => classifyFor("utactic", n);
+  assert.equal(c("CPA | META | пости з інст"), "cpa-ua");
+  assert.equal(c("CPA | EN | тест постів – 27.11"), "cpa-en");
+  assert.equal(c("CPA | SMS | діалоги"), "sms");
+  assert.equal(c("THINK | EN | Professionalism, quality gear"), "think-en");
+  assert.equal(c("THINK | Good times don’t last. Neither do bad."), "think-ua");
+  assert.equal(c("JOB | ПОШУК ШВАЧОК | КИЇВ – перезапуск – 2"), "job");
+  assert.equal(c("Старий тест"), null);
+  assert.equal(classifyFor("looqme", "DO | GETBUZZ | 27.11"), "getbuzz");
+  assert.equal(R.metaRevenue({ "action_value.omni_purchase": 2000, "action_value.offsite_conversion.fb_pixel_purchase": 1911.65 }), 1911.65);
+  const fact = { ...base, spendUah: 587.01, results: 27, resultType: "Покупки", revenueUah: 1911.65 };
+  const node = R.pivot([fact], []);
+  assert.equal(R.formatMetric(node, "roas"), "3,26");
+  assert.deepEqual(R.defaultColumns(["utactic-job"]), ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa"]);
+  assert.equal(R.defaultColumns(["utactic-job", "looqme-hub"]), null);
+  assert.equal(R.directionResult("utactic-sms", { messaging: 5, purchase: 1 }).label, "Діалоги");
+});

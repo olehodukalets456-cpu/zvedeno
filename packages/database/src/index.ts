@@ -15,3 +15,4 @@ export * from "./schema";
 export * from "./reporting-features";
 export * from "./creative-images";
 export * from "./google-ads-tables";
+export * from "./base-schema";

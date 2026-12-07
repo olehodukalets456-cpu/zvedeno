@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { runScheduledSyncCycle } from "@zvedeno/sync-engine";
+import { runScheduledSyncCycle, syncMetaData } from "@zvedeno/sync-engine";
+import { CLIENT, LOOQME_PROJECTS } from "@zvedeno/classification";
 import { createDatabase, ensureGoogleAdsTables } from "@zvedeno/database";
 import { refreshMetaAdAccounts } from "../../../../lib/meta-account-refresh";
 import { syncGoogleAdsWorkspace } from "../../../../lib/google-ads-sync";
@@ -66,6 +67,27 @@ async function run(request: NextRequest) {
     ? Math.min(90, Math.floor(requested))
     : kyivHour() === 4 ? undefined : 7;
 
+  // History backfill for a new client, one window per call (e.g. a month):
+  // ?stage=backfill&from=2026-01-01&to=2026-01-31
+  if (stageParam === "backfill") {
+    const from = params.get("from") ?? "", to = params.get("to") ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to || from < CLIENT.historyStart) {
+      return NextResponse.json({ ok: false, error: "bad_window" }, { status: 400 });
+    }
+    const { pool } = createDatabase();
+    try {
+      const projects = await pool.query<{ id: string }>(
+        "SELECT id FROM projects WHERE slug = ANY($1::text[]) AND archived = false", [LOOQME_PROJECTS.map((d) => d.slug)]);
+      const summary = await syncMetaData({ projectIds: projects.rows.map((p) => p.id), dateFrom: from, dateTo: to, fullBackfill: true, deadline });
+      return NextResponse.json({ ok: summary.errors === 0, stage: "backfill", from, to, ...summary }, { status: summary.errors === 0 ? 200 : 207 });
+    } catch (error) {
+      console.error("Backfill failed", error instanceof Error ? error.message : "unknown");
+      return NextResponse.json({ ok: false, error: "backfill_failed" }, { status: 500 });
+    } finally {
+      await pool.end();
+    }
+  }
+
   try {
     let errors = 0;
     const body: Record<string, unknown> = { stage, lookbackDays: lookbackDays ?? "default" };
@@ -76,7 +98,7 @@ async function run(request: NextRequest) {
       errors += summary.errors + accountRefresh.errors;
       Object.assign(body, { accountRefresh, ...summary });
     }
-    if (stage !== "meta") {
+    if (stage !== "meta" && CLIENT.google) {
       const googleAds = await syncGoogleAdsEverywhere();
       errors += googleAds.errors;
       body.googleAds = googleAds;

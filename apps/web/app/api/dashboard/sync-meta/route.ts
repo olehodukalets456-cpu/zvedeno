@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { LOOQME_PROJECTS } from "@zvedeno/classification";
 import { createDatabase } from "@zvedeno/database";
 import { syncMetaData } from "@zvedeno/sync-engine";
 import { canManageWorkspace, currentWorkspaceUser } from "../../../../lib/auth/workspace-user";
 
 export const maxDuration = 300;
 
-const ALLOWED = new Set(["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"]);
+const ALLOWED = new Set(LOOQME_PROJECTS.map((direction) => direction.slug));
 
 export async function POST(request:NextRequest){
   const actor=await currentWorkspaceUser();
