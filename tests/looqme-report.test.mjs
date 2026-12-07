@@ -189,3 +189,11 @@ test("UTactic: campaign names → directions; revenue and ROAS like Ads Manager"
   assert.equal(R.defaultColumns(["utactic-job", "looqme-hub"]), null);
   assert.equal(R.directionResult("utactic-sms", { messaging: 5, purchase: 1 }).label, "Діалоги");
 });
+
+test("adLink prefers Instagram, then Facebook post, then Ads Manager", async () => {
+  const { adLink } = await import("../packages/reporting/src/looqme-report.ts");
+  assert.deepEqual(adLink({ instagram: "https://www.instagram.com/p/ABC/", story: "1_2", account: "act_5", adId: "9" }), { link: "https://www.instagram.com/p/ABC/", rank: 3 });
+  assert.deepEqual(adLink({ story: "111_222", account: "act_5", adId: "9" }), { link: "https://www.facebook.com/111/posts/222", rank: 2 });
+  assert.equal(adLink({ account: "act_5", adId: "9" }).link, "https://adsmanager.facebook.com/adsmanager/manage/ads?act=5&selected_ad_ids=9");
+  assert.equal(adLink({ instagram: "javascript:alert(1)" }).link, null);
+});

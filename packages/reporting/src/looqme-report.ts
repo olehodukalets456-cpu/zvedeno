@@ -37,6 +37,9 @@ export type Fact = {
   searchTerm: string;
   format: string;
   image: string | null;
+  /** Where to open the ad itself: Instagram post, Facebook post or Ads Manager (rank 3/2/1). */
+  link?: string | null;
+  linkRank?: number;
   /** Spend converted to UAH; null when no exchange rate could be found. */
   spendUah: number | null;
   spend: number;
@@ -465,6 +468,8 @@ export type Node = {
   depth: number;
   dim: Dim | null;
   image: string | null;
+  link: string | null;
+  linkRank: number;
   sources: Set<Channel>;
   count: number;
   spendUah: number;
@@ -487,7 +492,7 @@ export type Node = {
 
 function emptyNode(id: string, label: string, depth: number, dim: Dim | null): Node {
   return {
-    id, label, depth, dim, image: null, sources: new Set(), count: 0,
+    id, label, depth, dim, image: null, link: null, linkRank: 0, sources: new Set(), count: 0,
     spendUah: 0, unconverted: new Map(), spendOriginal: new Map(),
     impressions: 0, clicks: 0, results: 0, resultTypes: new Map(), resultParts: new Map(),
     views3s: 0, videoImpressions: 0, thruplays: 0, revenueUah: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
@@ -512,6 +517,20 @@ function add(node: Node, fact: Fact): void {
   node.revenueUah += fact.revenueUah ?? 0;
   for (const [id, value] of Object.entries(fact.events ?? {})) node.events.set(id, (node.events.get(id) ?? 0) + value);
   if (!node.image && fact.image) node.image = fact.image;
+  if (fact.link && (fact.linkRank ?? 0) > node.linkRank) { node.link = fact.link; node.linkRank = fact.linkRank ?? 0; }
+}
+
+/** Link to the ad's post: Instagram permalink, Facebook post (also unpublished ad posts), else Ads Manager. */
+export function adLink(input: { instagram?: string | null; story?: string | null; account?: string | null; adId?: string | null }): { link: string | null; rank: number } {
+  const ig = input.instagram?.trim();
+  if (ig && /^https:\/\/(www\.)?instagram\.com\//.test(ig)) return { link: ig, rank: 3 };
+  const story = input.story?.match(/^(\d+)_(\d+)$/);
+  if (story) return { link: `https://www.facebook.com/${story[1]}/posts/${story[2]}`, rank: 2 };
+  const account = input.account?.replace(/^act_/, "");
+  if (account && input.adId && /^\d+$/.test(account) && /^\d+$/.test(input.adId)) {
+    return { link: `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${account}&selected_ad_ids=${input.adId}`, rank: 1 };
+  }
+  return { link: null, rank: 0 };
 }
 
 export function pivot(facts: Fact[], dims: Dim[]): Node {

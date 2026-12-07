@@ -141,9 +141,9 @@ export type MetaSyncSummary = {
 
 // thumbnail_url defaults to 64×64; ask Meta for a large one (falls back if rejected).
 const HIRES_AD_FIELDS =
-  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative.thumbnail_width(720).thumbnail_height(720){id,thumbnail_url,image_url,image_hash,video_id,object_story_spec,asset_feed_spec}";
+  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative.thumbnail_width(720).thumbnail_height(720){id,thumbnail_url,image_url,image_hash,video_id,object_story_spec,asset_feed_spec,effective_object_story_id,instagram_permalink_url}";
 const ENRICHED_AD_FIELDS =
-  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec}";
+  "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec,effective_object_story_id,instagram_permalink_url}";
 const BASIC_AD_FIELDS =
   "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id}";
 const MINIMAL_AD_FIELDS =

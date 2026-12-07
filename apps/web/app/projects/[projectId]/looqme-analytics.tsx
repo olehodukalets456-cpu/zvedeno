@@ -5,7 +5,7 @@ import { CLIENT } from "@zvedeno/classification";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
-  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, adLink, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
   matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
@@ -100,6 +100,9 @@ function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
       : <span className="ktThumb ktThumbEmpty" title="Прев'ю ще не завантажено — з'явиться після синхронізації" />)}
     {badge && <span className={"ktSrc ktSrc" + badge}>{badge}</span>}
     <span className="ktLabel" title={node.label}>{node.label}</span>
+    {node.dim === "creative" && node.link && <a className="ktAdLink" href={node.link} target="_blank" rel="noopener noreferrer"
+      title={node.linkRank === 3 ? "Відкрити пост в Instagram" : node.linkRank === 2 ? "Відкрити рекламний допис у Facebook" : "Відкрити оголошення в Ads Manager"}>
+      {node.linkRank === 3 ? "IG ↗" : node.linkRank === 2 ? "FB ↗" : "AM ↗"}</a>}
   </>;
 }
 
@@ -229,8 +232,10 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         date: string; campaign: string | null; ad_group: string | null; creative: string | null;
         image: string | null; archived_image: string | null; stored_at: number | null; asset_id: string | null;
         account: string; account_currency: string | null; project_name: string; project_slug: string;
-        metrics: Record<string, unknown>;
+        metrics: Record<string, unknown>; ig_link: string | null; story_id: string | null; ad_ext: string | null;
       }>(`SELECT d.insight_date::text AS date, c.name AS campaign, s.name AS ad_group,
+            a.raw->'creative'->>'instagram_permalink_url' AS ig_link, a.raw->'creative'->>'effective_object_story_id' AS story_id,
+            a.external_ad_id AS ad_ext,
             p.name AS project_name, p.slug AS project_slug,
             coalesce(m.canonical_name, a.name) AS creative, m.thumbnail_url AS image, m.archived_media_url AS archived_image,
             m.id AS asset_id, extract(epoch FROM ci.fetched_at)::bigint AS stored_at,
@@ -250,7 +255,9 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         const campaign = item.campaign || "Без назви";
         const creative = item.creative || "Без назви";
         const views3s = optionalNumber(m["action.video_view"]);
+        const link = adLink({ instagram: item.ig_link, story: item.story_id, account: item.account, adId: item.ad_ext });
         rows.push({
+          link: link.link, linkRank: link.rank,
           date: item.date, source: "meta", account: item.account, project: item.project_name, slug: item.project_slug,
           campaign, adGroup: item.ad_group || "—", creative, keyword: "", searchTerm: "",
           format: videoFormat("meta", campaign, creative),

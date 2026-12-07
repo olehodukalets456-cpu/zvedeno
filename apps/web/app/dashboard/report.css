@@ -280,3 +280,6 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktTable tbody td.ktName:first-child, .ktTable tfoot td.ktName:first-child { z-index: 1; }
 /* days, months, directions: short labels need no 320px column */
 .ktShortNames td.ktName, .ktShortNames th.ktName { min-width: 120px; }
+
+.ktAdLink { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--kt-line-2, #2c3340); border-radius: 4px; font-size: 11px; color: var(--kt-accent, #4ade80); text-decoration: none; white-space: nowrap; vertical-align: middle; }
+.ktAdLink:hover { background: var(--kt-panel-2, #1b1f27); }
