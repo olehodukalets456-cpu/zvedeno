@@ -174,7 +174,7 @@ export const EVENTS: EventDef[] = [
   // YouTube first: "YouTube channel subscriptions" must not fall into generic "Підписки".
   { id: "yt_subscribers", label: "Підписники YouTube", names: /youtube.*subscri|channel subscri|підписк.*youtube/i, meta: [], source: "google" },
   { id: "yt_followon", label: "Подальші перегляди YouTube", names: /follow-?on view|подальш.*перегляд/i, meta: [], source: "google" },
-  { id: "ig_follows", label: "Підписники Instagram", names: /instagram.*follow|ig follow/i, meta: [], source: "meta",
+  { id: "ig_follows", label: "Підписники Instagram", names: /instagram.*follow|ig follow/i, meta: ["ig.follows"], source: "meta",
     metaPattern: /^(?:action|conversion|result)\.(?!.*follow_?on)(?:.*instagram.*follow|.*\big_?follow|onsite_conversion\.follow|follow)/ },
   { id: "ig_profile_visit", label: "Відвідування профілю IG", names: /profile visit/i, meta: [], source: "meta",
     metaPattern: /^(?:action|conversion|result)\..*profile_visit/ },

@@ -372,6 +372,19 @@ function addArrayMetric(
   }
 }
 
+/** instagram_profile_follow may come as a number, a numeric string or an action list. */
+function followCount(raw: unknown): number {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
+  if (typeof raw === "string") return numberValue(raw) ?? 0;
+  if (Array.isArray(raw)) return raw.reduce((sum: number, item) => sum + (numberValue((item as { value?: unknown })?.value as string) ?? 0), 0);
+  return 0;
+}
+
+function withFollows(metrics: Record<string, string | number | null>, follows: number | undefined) {
+  if (follows) metrics["ig.follows"] = follows;
+  return metrics;
+}
+
 function insightMetrics(insight: MetaInsight): Record<string, string | number | null> {
   const metrics: Record<string, string | number | null> = {};
 
@@ -916,6 +929,26 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
         );
 
         mark("insights_fetch");
+        // Instagram follows attributed to ads (Ads Manager "Читачі в Instagram"):
+        // a separate request, so an account or API version without the field
+        // never costs the main insights.
+        const followsByAdDay = new Map<string, number>();
+        try {
+          const follows = await collectWithFieldFallback<Record<string, unknown>>(
+            fetchCache, client, `${account}/insights`,
+            { level: "ad", time_increment: "1", time_range: JSON.stringify({ since: dateFrom, until: today }), limit: "500" },
+            ["ad_id,date_start,instagram_profile_follow"], "ig_follows", warnings
+          );
+          for (const row of follows) {
+            const value = followCount(row.instagram_profile_follow);
+            if (value && typeof row.ad_id === "string" && typeof row.date_start === "string") {
+              followsByAdDay.set(row.ad_id + ":" + row.date_start, value);
+            }
+          }
+        } catch (error) {
+          warnings.push({ stage: "ig_follows", attemptedFields: "instagram_profile_follow", error: errorMessage(error) });
+        }
+        mark("ig_follows");
         const keptFactKeys: string[] = [];
         const unclassified = new Map<string, number>();
         let received = 0;
@@ -974,7 +1007,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
               factKey,
               entityLevel: "ad",
               entityExternalId: insight.ad_id,
-              metrics: insightMetrics(insight),
+              metrics: withFollows(insightMetrics(insight), followsByAdDay.get(insight.ad_id + ":" + insight.date_start)),
               sourceUpdatedAt: now
             })
             .onConflictDoUpdate({
@@ -984,7 +1017,7 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
                 adSetId,
                 adId: localAd?.adId,
                 mediaAssetId: localAd?.assetId,
-                metrics: insightMetrics(insight),
+                metrics: withFollows(insightMetrics(insight), followsByAdDay.get(insight.ad_id + ":" + insight.date_start)),
                 sourceUpdatedAt: now,
                 updatedAt: now
               }
