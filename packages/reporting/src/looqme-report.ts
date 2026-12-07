@@ -394,7 +394,9 @@ export function directionResult(slug: string, totals: Record<string, number>): D
 
 /* ───────────── Dates (Europe/Kyiv) ───────────── */
 
-export const HISTORY_START = "2026-11-01";
+/** First day of data ("Увесь час"); each deployment sets its client's start. */
+export let HISTORY_START = "2026-11-01";
+export function setHistoryStart(date: string): void { if (/^\d{4}-\d{2}-\d{2}$/.test(date)) HISTORY_START = date; }
 
 export function kyivDate(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);

@@ -274,3 +274,9 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 
 /* combined market views (UA / EN) next to directions */
 .looqmeGroupTab { border: 1px dashed rgba(62,207,142,.45) !important; }
+
+/* the name column stays put on horizontal scroll, header included */
+.ktTable thead th.ktName:first-child { position: sticky; left: 0; z-index: 4; background: var(--kt-panel-2, #1b1f27); }
+.ktTable tbody td.ktName:first-child, .ktTable tfoot td.ktName:first-child { z-index: 1; }
+/* days, months, directions: short labels need no 320px column */
+.ktShortNames td.ktName, .ktShortNames th.ktName { min-width: 120px; }
