@@ -1,12 +1,12 @@
 name: Zvedeno hourly sync
 
-# Vercel Hobby cron can only run once a day (vercel.json keeps that as a backstop).
-# This job calls each client's protected sync endpoint every hour.
+# Main refresh: Vercel cron once a day at night (vercel.json, last 35 days).
+# This job is a daytime catch-up (last 7 days) and can be run by hand.
 #   LOOQME:  secret CRON_SECRET,         variable ZVEDENO_BASE_URL    (https://traffb.online)
 #   UTactic: secret CRON_SECRET_UTACTIC, variable ZVEDENO_UTACTIC_URL (https://utactic.traffb.online)
 on:
   schedule:
-    - cron: "11 * * * *"
+    - cron: "41 9 * * *"
   workflow_dispatch:
 
 permissions:

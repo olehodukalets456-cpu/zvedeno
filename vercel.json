@@ -6,12 +6,12 @@
   "outputDirectory": "apps/web/.next",
   "crons": [
     {
-      "path": "/api/cron/hourly-sync?stage=meta",
-      "schedule": "17 4 * * *"
+      "path": "/api/cron/hourly-sync?stage=meta&lookback=35",
+      "schedule": "7 2 * * *"
     },
     {
       "path": "/api/cron/hourly-sync?stage=google",
-      "schedule": "37 4 * * *"
+      "schedule": "37 3 * * *"
     }
   ]
 }

@@ -126,7 +126,9 @@ export async function runScheduledSyncCycle(options: ScheduledSyncOptions = {}):
   }
   const failing = (projectId: string) =>
     (lastFailureByProject.get(projectId) ?? 0) > (lastSyncByProject.get(projectId)?.getTime() ?? 0);
-  dueProjectIds.sort((a, b) => Number(failing(a)) - Number(failing(b)));
+  // Oldest data first, so a run cut short by the time budget is finished by the next one.
+  const lastOk = (projectId: string) => lastSyncByProject.get(projectId)?.getTime() ?? 0;
+  dueProjectIds.sort((a, b) => Number(failing(a)) - Number(failing(b)) || lastOk(a) - lastOk(b));
 
   const summary: ScheduledSyncSummary = {
     dueProjects: dueProjectIds.length,
