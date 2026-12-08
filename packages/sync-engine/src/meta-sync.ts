@@ -1048,6 +1048,31 @@ export async function syncMetaData(options: MetaSyncOptions = {}): Promise<MetaS
         } catch (error) {
           warnings.push({ stage: "archived_ads", attemptedFields: "creative", error: errorMessage(error) });
         }
+        // Archived and deleted ads are not in the /ads list, so their creative (and the
+        // link to the post) was never stored. Read it by ad id once; optional.
+        try {
+          const lacking = await pool.query<{ external_ad_id: string }>(
+            `SELECT DISTINCT a.external_ad_id FROM ads a JOIN daily_insights d ON d.ad_id = a.id
+             WHERE a.ad_account_id = $1 AND d.project_id = $2 AND a.raw->'creative'->>'id' IS NULL LIMIT 200`,
+            [pair.accountId, pair.projectId]
+          );
+          const ids = lacking.rows.map((row) => row.external_ad_id).filter((id) => /^\d+$/.test(id));
+          for (let i = 0; i < ids.length; i += 50) {
+            const page = await client.get<Record<string, { creative?: MetaCreative }>>("", {
+              ids: ids.slice(i, i + 50).join(","), fields: "creative{id,effective_object_story_id,instagram_permalink_url}"
+            });
+            for (const [externalAdId, ad] of Object.entries(page)) {
+              if (!ad?.creative?.id) continue;
+              await pool.query(
+                `UPDATE ads SET raw = raw || jsonb_build_object('creative', $3::jsonb), updated_at = now()
+                 WHERE ad_account_id = $1 AND external_ad_id = $2 AND raw->'creative'->>'id' IS NULL`,
+                [pair.accountId, externalAdId, JSON.stringify(ad.creative)]
+              );
+            }
+          }
+        } catch (error) {
+          warnings.push({ stage: "ad_creatives_by_id", attemptedFields: "creative", error: errorMessage(error) });
+        }
         // Names of custom conversions, so reports can show "Читач статті" instead of an id.
         const customConversions: Record<string, string> = {};
         try {
