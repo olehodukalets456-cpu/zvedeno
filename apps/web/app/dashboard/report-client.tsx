@@ -153,7 +153,7 @@ export function ColumnResizer({ tableId }: { tableId: string }) {
     document.head.appendChild(style);
     const apply = (widths: Record<string, number>) => {
       style.textContent = Object.entries(widths)
-        .filter(([, w]) => Number.isFinite(w) && w >= 80 && w <= 2000)
+        .filter(([, w]) => Number.isFinite(w) && w >= 200 && w <= 2000)
         .map(([i, w]) => `#${tableId} tr > .ktName:nth-child(${Number(i) + 1}):not([colspan]) { width: ${w}px; min-width: ${w}px; max-width: ${w}px; }`)
         .join("\n");
     };
@@ -171,7 +171,7 @@ export function ColumnResizer({ tableId }: { tableId: string }) {
         const startW = th.getBoundingClientRect().width;
         handle.setPointerCapture(event.pointerId);
         const move = (e: PointerEvent) => {
-          widths = { ...widths, [index]: Math.round(Math.min(2000, Math.max(80, startW + e.clientX - startX))) };
+          widths = { ...widths, [index]: Math.round(Math.min(2000, Math.max(200, startW + e.clientX - startX))) };
           apply(widths);
         };
         const up = () => {
