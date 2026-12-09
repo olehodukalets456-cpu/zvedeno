@@ -30,7 +30,7 @@ export const DIM_LABELS: Record<Dim, string> = {
 
 export type AdStatus = "active" | "review" | "issue" | "paused" | "off";
 export const STATUS_LABELS: Record<AdStatus, string> = {
-  active: "Активно", review: "На перевірці", issue: "Відхилено / помилка", paused: "Пауза", off: "Вимкнено"
+  active: "Активно", review: "Перевірка", issue: "Помилка", paused: "Пауза", off: "Вимкнено"
 };
 const STATUS_RANK: Record<AdStatus, number> = { active: 5, review: 4, issue: 3, paused: 2, off: 1 };
 

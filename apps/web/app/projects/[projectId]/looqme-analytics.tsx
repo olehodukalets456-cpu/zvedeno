@@ -105,8 +105,8 @@ function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
       ? <span className="ktThumb"><img src={node.image} alt="" loading="lazy" referrerPolicy="no-referrer" /></span>
       : <span className="ktThumb ktThumbEmpty" title="Прев'ю ще не завантажено — з'явиться після синхронізації" />)}
     {badge && <span className={"ktSrc ktSrc" + badge}>{badge}</span>}
-    <span className="ktLabel" title={node.label}>{node.label}</span>
     {node.status && <span className={"ktStatus ktStatus-" + node.status} title="Статус на момент останнього оновлення">{STATUS_LABELS[node.status]}</span>}
+    <span className="ktLabel" title={node.label}>{node.label}</span>
     {node.dim === "creative" && node.link && <a className="ktAdLink" href={node.link} target="_blank" rel="noopener noreferrer"
       title={node.linkRank === 4 ? "Відкрити відео на YouTube" : node.linkRank === 3 ? "Відкрити пост в Instagram" : node.linkRank === 2 ? "Відкрити рекламний допис у Facebook" : "Відкрити оголошення в Ads Manager"}>
       {node.linkRank === 4 ? "YT ↗" : node.linkRank === 3 ? "IG ↗" : node.linkRank === 2 ? "FB ↗" : "AM ↗"}</a>}

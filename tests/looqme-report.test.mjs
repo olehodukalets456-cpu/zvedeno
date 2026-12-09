@@ -207,5 +207,5 @@ test("statuses: Meta/Google mapping, creative is as alive as its best ad, groupa
   const base = { date: "2026-12-01", source: "meta", account: "a", project: "P", campaign: "C", adGroup: "G", keyword: "", searchTerm: "", format: "", image: null, spendUah: 1, spend: 1, currency: "USD", impressions: 1, clicks: 0, results: 0, resultType: "x", views3s: null, thruplays: null };
   const tree = r.pivot([{ ...base, creative: "A", adStatus: "paused" }, { ...base, creative: "A", adStatus: "active" }], ["creative"]);
   assert.equal([...tree.children.values()][0].status, "active");
-  assert.equal(r.dimLabel({ ...base, creative: "A", adStatus: "issue" }, "status"), "Відхилено / помилка");
+  assert.equal(r.dimLabel({ ...base, creative: "A", adStatus: "issue" }, "status"), "Помилка");
 });
