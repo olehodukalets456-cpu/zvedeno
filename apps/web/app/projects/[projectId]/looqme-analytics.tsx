@@ -97,10 +97,12 @@ function youtubeLink(thumb: string | null): { link?: string; linkRank?: number }
   return id ? { link: "https://www.youtube.com/watch?v=" + id, linkRank: 4 } : {};
 }
 
-function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
+function NameCell({ node, showImage, caret }: { node: Node; showImage: boolean; caret?: ReactNode }) {
   const badge = node.sources.size === 1 && (node.dim === "campaign" || node.dim === "creative" || node.dim === "adGroup")
     ? (node.sources.has("meta") ? "M" : "G") : node.sources.size === 2 && node.dim === "creative" ? "MG" : null;
-  return <>
+  // One flex line: only the name shrinks, so status, badge and the post link never disappear.
+  return <span className="ktNameIn">
+    {caret}
     {showImage && node.dim === "creative" && (node.image || node.sources.has("meta")) && (node.image
       ? <span className="ktThumb"><img src={node.image} alt="" loading="lazy" referrerPolicy="no-referrer" /></span>
       : <span className="ktThumb ktThumbEmpty" title="Прев'ю ще не завантажено — з'явиться після синхронізації" />)}
@@ -110,7 +112,7 @@ function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
     {node.dim === "creative" && node.link && <a className="ktAdLink" href={node.link} target="_blank" rel="noopener noreferrer"
       title={node.linkRank === 4 ? "Відкрити відео на YouTube" : node.linkRank === 3 ? "Відкрити пост в Instagram" : node.linkRank === 2 ? "Відкрити рекламний допис у Facebook" : "Відкрити оголошення в Ads Manager"}>
       {node.linkRank === 4 ? "YT ↗" : node.linkRank === 3 ? "IG ↗" : node.linkRank === 2 ? "FB ↗" : "AM ↗"}</a>}
-  </>;
+  </span>;
 }
 
 function MetricCells({ node, columns }: { node: Node; columns: ColumnKey[] }) {
@@ -141,8 +143,7 @@ function TreeRows({ node, columns, sort, order, explicitSort }:
         <tr key={child.id} data-id={child.id} data-parent={parentId} data-depth={child.depth}
           hidden={child.depth > 1} className={"ktDepth" + Math.min(child.depth, 3)}>
           <td className="ktName" style={{ paddingLeft: 10 + (child.depth - 1) * 18 }}>
-            <span className={"ktCaret" + (hasChildren ? "" : " isLeaf")} {...(hasChildren ? { "data-toggle": child.id } : {})}>▸</span>
-            <NameCell node={child} showImage />
+            <NameCell node={child} showImage caret={<span className={"ktCaret" + (hasChildren ? "" : " isLeaf")} {...(hasChildren ? { "data-toggle": child.id } : {})}>▸</span>} />
           </td>
           <MetricCells node={child} columns={columns} />
         </tr>

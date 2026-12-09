@@ -91,7 +91,7 @@ main.kt {
 .ktTable tbody tr.ktDepth2 td, .ktTable tbody tr.ktDepth3 td { color: #c3c8d1; }
 .ktCaret { display: inline-block; width: 14px; color: var(--kt-muted); cursor: pointer; transition: transform .12s; user-select: none; }
 .ktCaret.isLeaf { visibility: hidden; }
-tr.isOpen > td > .ktCaret { transform: rotate(90deg); color: var(--kt-accent); }
+tr.isOpen > td .ktCaret { transform: rotate(90deg); color: var(--kt-accent); }
 tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktLabel { vertical-align: middle; }
 .ktSrc { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 6px; border-radius: 3px; font-size: 9px; font-weight: 800; color: #fff; vertical-align: middle; }
@@ -287,7 +287,6 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktResize { position: absolute; top: 0; right: -3px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; touch-action: none; }
 .ktResize::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 2px; border-radius: 1px; background: var(--kt-line-2, #363d4a); }
 .ktResize:hover::after { background: var(--kt-accent, #4ade80); }
-.ktTable td.ktName .ktLabel:has(+ .ktAdLink) { display: inline-block; max-width: calc(100% - 110px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ktTable td.ktName .ktAdLink { display: inline-block; }
 /* Delivery status pill */
 .ktStatus { display: inline-block; width: 74px; box-sizing: border-box; margin-right: 8px; padding: 1px 6px 1px 14px; position: relative; border-radius: 9px; font-size: 11px; line-height: 16px; white-space: nowrap; vertical-align: middle; color: var(--kt-muted, #8b93a1); background: rgba(255,255,255,.04); }
@@ -297,3 +296,7 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktStatus-issue { color: #f07167; background: rgba(240,113,103,.12); }
 .ktStatus-paused { color: #a3acb9; }
 .ktStatus-off { color: #6b7280; }
+.ktNameIn { display: flex; align-items: center; min-width: 0; max-width: 100%; white-space: nowrap; }
+.ktNameIn > * { flex: none; }
+.ktNameIn > .ktLabel { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ktNameIn > .ktAdLink { margin-left: 8px; }
