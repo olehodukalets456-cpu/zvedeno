@@ -46,6 +46,13 @@ export function metaStatus(value: string | null | undefined): AdStatus | null {
   }
 }
 
+/** The least alive of several levels: an enabled ad in a paused campaign does not run. */
+export function weakestStatus(...values: Array<AdStatus | null | undefined>): AdStatus | null {
+  let out: AdStatus | null = null;
+  for (const v of values) if (v && (!out || STATUS_RANK[v] < STATUS_RANK[out])) out = v;
+  return out;
+}
+
 /** Google status (+ campaign primary status / ad approval) → common status. Unknown entity = removed. */
 export function googleStatus(value: string | null | undefined, extra?: string | null): AdStatus {
   const status = (value ?? "").toUpperCase(), more = (extra ?? "").toUpperCase();

@@ -5,7 +5,7 @@ import { CLIENT } from "@zvedeno/classification";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
-  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, adLink, metaStatus, googleStatus as toGoogleStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, adLink, metaStatus, googleStatus as toGoogleStatus, weakestStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
   matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
@@ -324,11 +324,13 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           keyword: item.keyword_text || "", searchTerm: item.search_term || "",
           format: videoFormat("google", item.campaign_name, creative, item.format),
           image: item.media_url, ...youtubeLink(item.media_url), spend: item.spend, currency: item.currency,
-          ...(item.known ? {
-            campaignStatus: toGoogleStatus(item.c_status, item.c_extra),
-            adGroupStatus: item.ad_group_name ? toGoogleStatus(item.g_status) : null,
-            adStatus: item.ad_name || item.creative_name ? toGoogleStatus(item.a_status, item.a_extra) : null
-          } : {}),
+          ...(item.known ? (() => {
+            // Google keeps each level's own status; cascade it like Meta's effective_status.
+            const campaignStatus = toGoogleStatus(item.c_status, item.c_extra);
+            const adGroupStatus = item.ad_group_name ? weakestStatus(campaignStatus, toGoogleStatus(item.g_status)) : null;
+            const adStatus = item.ad_name || item.creative_name ? weakestStatus(adGroupStatus ?? campaignStatus, toGoogleStatus(item.a_status, item.a_extra)) : null;
+            return { campaignStatus, adGroupStatus, adStatus };
+          })() : {}),
           impressions: item.impressions, clicks: item.clicks,
           events: googleEvents(item.conv), views3s: null, thruplays: null
         });
