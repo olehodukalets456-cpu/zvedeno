@@ -47,6 +47,16 @@ export function ensureGoogleAdsTables(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS google_ads_daily_facts_project_grain_date_idx
       ON google_ads_daily_facts (project_id, grain, report_date);
+    CREATE TABLE IF NOT EXISTS google_ads_status (
+      workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      customer_id text NOT NULL,
+      level text NOT NULL,
+      entity_id text NOT NULL,
+      status text NOT NULL,
+      extra text,
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (workspace_id, customer_id, level, entity_id)
+    );
   `).then(() => undefined).catch((error) => { ready = null; throw error; });
   return ready;
 }

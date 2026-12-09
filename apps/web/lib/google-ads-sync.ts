@@ -5,9 +5,9 @@ import { classifyLooqmeCampaign, LOOQME_PROJECTS } from "@zvedeno/classification
 
 type FieldMap = Record<string, unknown>;
 type GoogleRow = {
-  campaign?: { id?: string; name?: string; advertisingChannelType?: string };
-  adGroup?: { id?: string; name?: string };
-  adGroupAd?: { ad?: {
+  campaign?: { id?: string; name?: string; advertisingChannelType?: string; status?: string; primaryStatus?: string };
+  adGroup?: { id?: string; name?: string; status?: string };
+  adGroupAd?: { status?: string; policySummary?: { approvalStatus?: string }; ad?: {
     id?: string; name?: string; type?: string;
     videoAd?: { video?: { asset?: string } };
     videoResponsiveAd?: { videos?: Array<{ asset?: string }> };
@@ -325,6 +325,29 @@ export async function syncGoogleAdsWorkspace(workspaceId:string) {
         if (grain==="campaign_day") throw error;
         warnings.push(grain+": "+(error instanceof Error ? error.message : "unsupported"));
       }
+    }
+    // Current delivery status of campaigns, ad groups and ads (optional; removed ones are absent).
+    try {
+      const statuses: Array<{ level: string; id: string; status: string; extra: string | null }> = [];
+      for (const row of await searchStream(accessToken,CUSTOMER_ID,"SELECT campaign.id,campaign.status,campaign.primary_status FROM campaign WHERE campaign.status != 'REMOVED'")) {
+        if(row.campaign?.id&&row.campaign.status)statuses.push({level:"campaign",id:String(row.campaign.id),status:row.campaign.status,extra:row.campaign.primaryStatus??null});
+      }
+      for (const row of await searchStream(accessToken,CUSTOMER_ID,"SELECT ad_group.id,ad_group.status FROM ad_group WHERE ad_group.status != 'REMOVED'")) {
+        if(row.adGroup?.id&&row.adGroup.status)statuses.push({level:"ad_group",id:String(row.adGroup.id),status:row.adGroup.status,extra:null});
+      }
+      for (const row of await searchStream(accessToken,CUSTOMER_ID,"SELECT ad_group_ad.ad.id,ad_group_ad.status,ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'")) {
+        const id=row.adGroupAd?.ad?.id;
+        if(id&&row.adGroupAd?.status)statuses.push({level:"ad",id:String(id),status:row.adGroupAd.status,extra:row.adGroupAd.policySummary?.approvalStatus??null});
+      }
+      await pool.query("DELETE FROM google_ads_status WHERE workspace_id=$1 AND customer_id=$2",[workspaceId,CUSTOMER_ID]);
+      if(statuses.length) await pool.query(
+        `INSERT INTO google_ads_status (workspace_id,customer_id,level,entity_id,status,extra)
+         SELECT $1::uuid,$2,s.level,s.id,s.status,s.extra FROM jsonb_to_recordset($3::jsonb) AS s(level text,id text,status text,extra text)
+         ON CONFLICT DO NOTHING`,
+        [workspaceId,CUSTOMER_ID,JSON.stringify(statuses)]
+      );
+    } catch(error) {
+      warnings.push("statuses: "+(error instanceof Error ? error.message : "unsupported"));
     }
     await pool.query(
       "UPDATE google_ads_auth SET status='active',last_error=$3,last_sync_at=now(),updated_at=now() WHERE workspace_id=$1 AND customer_id=$2",

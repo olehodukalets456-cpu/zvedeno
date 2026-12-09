@@ -7,7 +7,7 @@ export type Channel = "meta" | "google";
 
 export type Dim =
   | "project" | "source" | "account" | "campaign" | "adGroup" | "creative"
-  | "keyword" | "searchTerm" | "date" | "month" | "weekday" | "format" | "resultType";
+  | "keyword" | "searchTerm" | "date" | "month" | "weekday" | "format" | "resultType" | "status";
 
 export const DIM_LABELS: Record<Dim, string> = {
   project: "Напрям",
@@ -22,8 +22,41 @@ export const DIM_LABELS: Record<Dim, string> = {
   month: "Місяць",
   weekday: "День тижня",
   format: "Формат",
-  resultType: "Тип результату"
+  resultType: "Тип результату",
+  status: "Статус"
 };
+
+/* ───────────── Delivery status (as of the last sync) ───────────── */
+
+export type AdStatus = "active" | "review" | "issue" | "paused" | "off";
+export const STATUS_LABELS: Record<AdStatus, string> = {
+  active: "Активно", review: "На перевірці", issue: "Відхилено / помилка", paused: "Пауза", off: "Вимкнено"
+};
+const STATUS_RANK: Record<AdStatus, number> = { active: 5, review: 4, issue: 3, paused: 2, off: 1 };
+
+/** Meta effective_status → common status. */
+export function metaStatus(value: string | null | undefined): AdStatus | null {
+  switch ((value ?? "").toUpperCase()) {
+    case "ACTIVE": return "active";
+    case "PENDING_REVIEW": case "IN_PROCESS": case "PREAPPROVED": case "PENDING_BILLING_INFO": return "review";
+    case "DISAPPROVED": case "WITH_ISSUES": return "issue";
+    case "PAUSED": case "CAMPAIGN_PAUSED": case "ADSET_PAUSED": return "paused";
+    case "ARCHIVED": case "DELETED": return "off";
+    default: return null;
+  }
+}
+
+/** Google status (+ campaign primary status / ad approval) → common status. Unknown entity = removed. */
+export function googleStatus(value: string | null | undefined, extra?: string | null): AdStatus {
+  const status = (value ?? "").toUpperCase(), more = (extra ?? "").toUpperCase();
+  if (status === "PAUSED") return "paused";
+  if (status !== "ENABLED") return "off";
+  if (more === "ENDED" || more === "REMOVED") return "off";
+  if (more === "PAUSED") return "paused";
+  if (more === "DISAPPROVED" || more === "NOT_ELIGIBLE") return "issue";
+  if (more === "UNDER_REVIEW" || more === "PENDING") return "review";
+  return "active";
+}
 
 export type Fact = {
   date: string;
@@ -37,6 +70,10 @@ export type Fact = {
   searchTerm: string;
   format: string;
   image: string | null;
+  /** Current status of the fact's campaign / ad group / ad. */
+  campaignStatus?: AdStatus | null;
+  adGroupStatus?: AdStatus | null;
+  adStatus?: AdStatus | null;
   /** Where to open the ad itself: Instagram post, Facebook post or Ads Manager (rank 3/2/1). */
   link?: string | null;
   linkRank?: number;
@@ -452,6 +489,7 @@ export function dimLabel(fact: Fact, dim: Dim): string {
   switch (dim) {
     case "source": return fact.source === "meta" ? "Meta Ads" : "Google Ads";
     case "month": return fact.date.slice(0, 7);
+    case "status": { const st = fact.adStatus ?? fact.adGroupStatus ?? fact.campaignStatus; return st ? STATUS_LABELS[st] : "—"; }
     case "weekday": { const d = new Date(fact.date + "T00:00:00Z").getUTCDay(); return (d === 0 ? 7 : d) + " · " + WEEKDAYS[d]; }
     default: return (fact[dim] as string) || "—";
   }
@@ -470,6 +508,7 @@ export type Node = {
   image: string | null;
   link: string | null;
   linkRank: number;
+  status: AdStatus | null;
   sources: Set<Channel>;
   count: number;
   spendUah: number;
@@ -492,7 +531,7 @@ export type Node = {
 
 function emptyNode(id: string, label: string, depth: number, dim: Dim | null): Node {
   return {
-    id, label, depth, dim, image: null, link: null, linkRank: 0, sources: new Set(), count: 0,
+    id, label, depth, dim, image: null, link: null, linkRank: 0, status: null, sources: new Set(), count: 0,
     spendUah: 0, unconverted: new Map(), spendOriginal: new Map(),
     impressions: 0, clicks: 0, results: 0, resultTypes: new Map(), resultParts: new Map(),
     views3s: 0, videoImpressions: 0, thruplays: 0, revenueUah: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
@@ -518,6 +557,10 @@ function add(node: Node, fact: Fact): void {
   for (const [id, value] of Object.entries(fact.events ?? {})) node.events.set(id, (node.events.get(id) ?? 0) + value);
   if (!node.image && fact.image) node.image = fact.image;
   if (fact.link && (fact.linkRank ?? 0) > node.linkRank) { node.link = fact.link; node.linkRank = fact.linkRank ?? 0; }
+  // A campaign/group/creative is as alive as its most alive part.
+  const own = node.dim === "campaign" ? fact.campaignStatus : node.dim === "adGroup" ? fact.adGroupStatus
+    : node.dim === "creative" ? fact.adStatus : undefined;
+  if (own && (!node.status || STATUS_RANK[own] > STATUS_RANK[node.status])) node.status = own;
 }
 
 /** Link to the ad's post: Instagram permalink, Facebook post (also unpublished ad posts), else Ads Manager. */
@@ -663,11 +706,11 @@ export function videoFormat(source: Channel, campaign: string, creative: string,
 
 /* ───────────── Filters (Keitaro-style "field / operator / value") ───────────── */
 
-export type FilterField = "campaign" | "adGroup" | "creative" | "keyword" | "searchTerm" | "format" | "source" | "project";
+export type FilterField = "campaign" | "adGroup" | "creative" | "keyword" | "searchTerm" | "format" | "source" | "project" | "status";
 export type FilterOp = "has" | "not" | "eq" | "neq";
 export type ReportFilter = { field: FilterField; op: FilterOp; value: string };
 
-export const FILTER_FIELDS: FilterField[] = ["campaign", "adGroup", "creative", "format", "source", "project", "keyword", "searchTerm"];
+export const FILTER_FIELDS: FilterField[] = ["campaign", "adGroup", "creative", "status", "format", "source", "project", "keyword", "searchTerm"];
 export const FILTER_OPS: Array<{ id: FilterOp; label: string }> = [
   { id: "has", label: "містить" },
   { id: "not", label: "не містить" },

@@ -289,3 +289,12 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktResize:hover::after { background: var(--kt-accent, #4ade80); }
 .ktTable td.ktName .ktLabel:has(+ .ktAdLink) { display: inline-block; max-width: calc(100% - 110px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ktTable td.ktName .ktAdLink { display: inline-block; }
+/* Delivery status pill */
+.ktStatus { display: inline-block; margin-left: 8px; padding: 1px 6px 1px 14px; position: relative; border-radius: 9px; font-size: 11px; line-height: 16px; white-space: nowrap; vertical-align: middle; color: var(--kt-muted, #8b93a1); background: rgba(255,255,255,.04); }
+.ktStatus::before { content: ""; position: absolute; left: 5px; top: 5px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ktStatus-active { color: #4ade80; background: rgba(74,222,128,.1); }
+.ktStatus-review { color: #f5c451; background: rgba(245,196,81,.1); }
+.ktStatus-issue { color: #f07167; background: rgba(240,113,103,.12); }
+.ktStatus-paused { color: #a3acb9; }
+.ktStatus-off { color: #6b7280; }
+.ktTable td.ktName .ktLabel:has(+ .ktStatus) { display: inline-block; max-width: calc(100% - 190px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }

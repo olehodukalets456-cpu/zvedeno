@@ -197,3 +197,15 @@ test("adLink prefers Instagram, then Facebook post, then Ads Manager", async () 
   assert.equal(adLink({ account: "act_5", adId: "9" }).link, "https://adsmanager.facebook.com/adsmanager/manage/ads?act=5&selected_ad_ids=9");
   assert.equal(adLink({ instagram: "javascript:alert(1)" }).link, null);
 });
+
+test("statuses: Meta/Google mapping, creative is as alive as its best ad, groupable", async () => {
+  const r = await import("../packages/reporting/src/looqme-report.ts");
+  assert.equal(r.metaStatus("ADSET_PAUSED"), "paused");
+  assert.equal(r.metaStatus("DISAPPROVED"), "issue");
+  assert.equal(r.googleStatus("ENABLED", "ENDED"), "off");
+  assert.equal(r.googleStatus(undefined), "off");
+  const base = { date: "2026-12-01", source: "meta", account: "a", project: "P", campaign: "C", adGroup: "G", keyword: "", searchTerm: "", format: "", image: null, spendUah: 1, spend: 1, currency: "USD", impressions: 1, clicks: 0, results: 0, resultType: "x", views3s: null, thruplays: null };
+  const tree = r.pivot([{ ...base, creative: "A", adStatus: "paused" }, { ...base, creative: "A", adStatus: "active" }], ["creative"]);
+  assert.equal([...tree.children.values()][0].status, "active");
+  assert.equal(r.dimLabel({ ...base, creative: "A", adStatus: "issue" }, "status"), "Відхилено / помилка");
+});

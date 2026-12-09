@@ -5,7 +5,7 @@ import { CLIENT } from "@zvedeno/classification";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
-  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, adLink, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, adLink, metaStatus, googleStatus as toGoogleStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
   matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
@@ -39,8 +39,8 @@ const MAX_GROUPS = 4;
 const GROUP_PARAMS = ["group1", "group2", "group3", "group4"] as const;
 // "account" is not offered: LOOQME has exactly one Meta and one Google account.
 const GROUPABLE: Dim[] = CLIENT.google
-  ? ["campaign", "adGroup", "creative", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"]
-  : ["campaign", "adGroup", "creative", "project", "date", "month", "weekday", "format", "resultType"];
+  ? ["campaign", "adGroup", "creative", "status", "project", "source", "date", "month", "weekday", "format", "keyword", "searchTerm", "resultType"]
+  : ["campaign", "adGroup", "creative", "status", "project", "date", "month", "weekday", "format", "resultType"];
 
 const REPORTS: Array<{ id: string; label: string; dims: Dim[]; google?: boolean; video?: boolean }> = [
   { id: "campaigns", label: "Кампанії", dims: ["campaign"] },
@@ -106,6 +106,7 @@ function NameCell({ node, showImage }: { node: Node; showImage: boolean }) {
       : <span className="ktThumb ktThumbEmpty" title="Прев'ю ще не завантажено — з'явиться після синхронізації" />)}
     {badge && <span className={"ktSrc ktSrc" + badge}>{badge}</span>}
     <span className="ktLabel" title={node.label}>{node.label}</span>
+    {node.status && <span className={"ktStatus ktStatus-" + node.status} title="Статус на момент останнього оновлення">{STATUS_LABELS[node.status]}</span>}
     {node.dim === "creative" && node.link && <a className="ktAdLink" href={node.link} target="_blank" rel="noopener noreferrer"
       title={node.linkRank === 4 ? "Відкрити відео на YouTube" : node.linkRank === 3 ? "Відкрити пост в Instagram" : node.linkRank === 2 ? "Відкрити рекламний допис у Facebook" : "Відкрити оголошення в Ads Manager"}>
       {node.linkRank === 4 ? "YT ↗" : node.linkRank === 3 ? "IG ↗" : node.linkRank === 2 ? "FB ↗" : "AM ↗"}</a>}
@@ -239,7 +240,10 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         image: string | null; archived_image: string | null; stored_at: number | null; asset_id: string | null;
         account: string; account_currency: string | null; project_name: string; project_slug: string;
         metrics: Record<string, unknown>; ig_link: string | null; story_id: string | null; ad_ext: string | null;
+        c_status: string | null; s_status: string | null; a_status: string | null;
       }>(`SELECT d.insight_date::text AS date, c.name AS campaign, s.name AS ad_group,
+            coalesce(c.effective_status, c.status) AS c_status, coalesce(s.raw->>'effective_status', s.status) AS s_status,
+            coalesce(a.raw->>'effective_status', a.status) AS a_status,
             a.raw->'creative'->>'instagram_permalink_url' AS ig_link, a.raw->'creative'->>'effective_object_story_id' AS story_id,
             a.external_ad_id AS ad_ext,
             p.name AS project_name, p.slug AS project_slug,
@@ -264,6 +268,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         const link = adLink({ instagram: item.ig_link, story: item.story_id, account: item.account, adId: item.ad_ext });
         rows.push({
           link: link.link, linkRank: link.rank,
+          campaignStatus: metaStatus(item.c_status), adGroupStatus: metaStatus(item.s_status), adStatus: metaStatus(item.a_status),
           date: item.date, source: "meta", account: item.account, project: item.project_name, slug: item.project_slug,
           campaign, adGroup: item.ad_group || "—", creative, keyword: "", searchTerm: "",
           format: videoFormat("meta", campaign, creative),
@@ -284,7 +289,7 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
 
     // ── Google: exactly one grain per view, never summed across grains ──
     const grain = dims.includes("keyword") ? "keyword_day" : dims.includes("searchTerm") ? "search_term_day"
-      : dims.some((d) => d === "creative" || d === "adGroup" || d === "format") || report.video ? "ad_day" : "campaign_day";
+      : dims.some((d) => d === "creative" || d === "adGroup" || d === "format" || d === "status") || report.video ? "ad_day" : "campaign_day";
     // Missing Google tables must never take the whole report down.
     const googleReady = await ensureGoogleAdsTables(pool).then(() => true).catch((error) => {
       console.error("Google Ads tables unavailable", error instanceof Error ? error.message : "unknown");
@@ -299,10 +304,16 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
         ad_name: string | null; creative_name: string | null; keyword_text: string | null; search_term: string | null;
         media_url: string | null; currency: string; format: string | null; conv: Record<string, unknown> | null;
         spend: number; impressions: number; clicks: number;
+        c_status: string | null; c_extra: string | null; g_status: string | null; a_status: string | null; a_extra: string | null; known: boolean;
       }>(`SELECT g.report_date::text AS date, g.customer_id, g.campaign_name, g.ad_group_name, g.ad_name, g.creative_name,
+            sc.status AS c_status, sc.extra AS c_extra, sg.status AS g_status, sa.status AS a_status, sa.extra AS a_extra,
+            EXISTS (SELECT 1 FROM google_ads_status k WHERE k.workspace_id = $5::uuid) AS known,
             p.name AS project_name, p.slug AS project_slug, g.keyword_text, g.search_term, g.media_url, g.currency, g.format,
             g.raw->'conv' AS conv, spend::float8 AS spend, impressions::float8 AS impressions, clicks::float8 AS clicks
           FROM google_ads_daily_facts g JOIN projects p ON p.id = g.project_id AND p.workspace_id = $5::uuid
+          LEFT JOIN google_ads_status sc ON sc.workspace_id = g.workspace_id AND sc.customer_id = g.customer_id AND sc.level = 'campaign' AND sc.entity_id = g.campaign_id
+          LEFT JOIN google_ads_status sg ON sg.workspace_id = g.workspace_id AND sg.customer_id = g.customer_id AND sg.level = 'ad_group' AND sg.entity_id = g.ad_group_id
+          LEFT JOIN google_ads_status sa ON sa.workspace_id = g.workspace_id AND sa.customer_id = g.customer_id AND sa.level = 'ad' AND sa.entity_id = g.ad_id
           WHERE g.project_id = ANY($1::uuid[]) AND g.grain = $2 AND g.report_date BETWEEN $3::date AND $4::date`,
         [selectedIds, grain, queryFrom, period.to, workspaceId]);
       for (const item of google.rows) {
@@ -313,6 +324,11 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
           keyword: item.keyword_text || "", searchTerm: item.search_term || "",
           format: videoFormat("google", item.campaign_name, creative, item.format),
           image: item.media_url, ...youtubeLink(item.media_url), spend: item.spend, currency: item.currency,
+          ...(item.known ? {
+            campaignStatus: toGoogleStatus(item.c_status, item.c_extra),
+            adGroupStatus: item.ad_group_name ? toGoogleStatus(item.g_status) : null,
+            adStatus: item.ad_name || item.creative_name ? toGoogleStatus(item.a_status, item.a_extra) : null
+          } : {}),
           impressions: item.impressions, clicks: item.clicks,
           events: googleEvents(item.conv), views3s: null, thruplays: null
         });
