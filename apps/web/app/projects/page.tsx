@@ -28,7 +28,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
   if (!currentUser) redirect("/auth/sign-in?callbackUrl=/projects");
   // traffb.online is one LOOQME dashboard. Preserve Google OAuth/sync statuses
   // when returning from their redirects, but never show the old project grid.
-  if ((process.env.APP_URL ?? "").includes("traffb.online")) {
+  if (process.env.ZVEDENO_LEGACY_PROJECTS !== "1") {
     const params=new URLSearchParams();
     for(const [key,value] of Object.entries(query)){
       const v=Array.isArray(value)?value[0]:value;
@@ -109,7 +109,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
 
     // traffb.online is LOOQME's private reporting application, not the
     // general Zvedeno admin project inventory. Never delete legacy data here.
-    const looqmeOnly = (process.env.APP_URL ?? "").includes("traffb.online");
+    const looqmeOnly = process.env.ZVEDENO_LEGACY_PROJECTS !== "1";
     const allowedDirections = new Set(["looqme-getbuzz","looqme-hub","looqme-reports","looqme-think"]);
     const visibleProjects = looqmeOnly
       ? projectRows.filter((project) => allowedDirections.has(project.slug))

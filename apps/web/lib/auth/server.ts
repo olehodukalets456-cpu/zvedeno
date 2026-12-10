@@ -8,7 +8,8 @@ if (!cookieSecret || cookieSecret.length < 32) {
 }
 
 export const auth = createNeonAuth({
-  baseUrl: process.env.NEON_AUTH_BASE_URL ?? provisionedAuthUrl,
+  // The built-in URL belongs to the traffb.online deployment only; any other deployment must set its own.
+  baseUrl: process.env.NEON_AUTH_BASE_URL ?? ((process.env.APP_URL ?? "").includes("traffb.online") ? provisionedAuthUrl : ""),
   cookies: {
     secret: cookieSecret,
     // The SDK default is "strict": the browser then drops the session on every

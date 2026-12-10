@@ -31,7 +31,7 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
 
     const currentProject = projectOptions.find((project) => project.id === projectId);
     const allowed = new Set(["looqme-getbuzz", "looqme-hub", "looqme-reports", "looqme-think"]);
-    const looqmeOnly = (process.env.APP_URL ?? "").includes("traffb.online");
+    const looqmeOnly = process.env.ZVEDENO_LEGACY_PROJECTS !== "1";
     if (looqmeOnly && (!currentProject || !allowed.has(currentProject.slug))) {
       // Old generic LOOQME links contained all campaign directions together.
       // Route users to the correctly isolated Hub, never display mixed spend.
