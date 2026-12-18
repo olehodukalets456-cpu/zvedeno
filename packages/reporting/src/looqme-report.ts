@@ -122,7 +122,7 @@ export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "holdRate", label: "Hold", hint: "ThruPlay / перегляди 3с" },
   { key: "revenue", label: "Дохід", hint: "Meta: цінність покупок на сайті (як «Значення, покупки» в Ads Manager)" },
   { key: "profit", label: "Прибуток", hint: "Дохід − витрати на рекламу Meta (без собівартості товару)" },
-  { key: "netProfit", label: "Чистий прибуток", hint: "Дохід × маржа − витрати на рекламу Meta" },
+  { key: "netProfit", label: "Чистий прибуток", hint: "50% від прибутку: (дохід − витрати на рекламу Meta) × 50%" },
   { key: "roas", label: "ROAS", hint: "Дохід / витрати Meta" }
 ];
 
@@ -452,7 +452,7 @@ export let PROFIT_FROM: string | null = null;
 export function setProfitFrom(date: string | null | undefined): void {
   PROFIT_FROM = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
 }
-/** Share of revenue left after the cost of goods ("Чистий прибуток" = revenue × margin − ad spend). */
+/** "Чистий прибуток" = (revenue − ad spend) × this share. */
 export let PROFIT_MARGIN = 0.5;
 export function setProfitMargin(margin: number | null | undefined): void {
   if (typeof margin === "number" && margin > 0 && margin <= 1) PROFIT_MARGIN = margin;
@@ -657,7 +657,7 @@ export function metricValue(node: Node, key: ColumnKey): number | null {
     case "revenue": return node.revenueUah;
     case "roas": return money === null ? null : ratio(node.revenueUah, node.spendBySource.meta);
     case "profit": return node.profitDays ? node.profitRevenue - node.profitSpend : null;
-    case "netProfit": return node.profitDays ? node.profitRevenue * PROFIT_MARGIN - node.profitSpend : null;
+    case "netProfit": return node.profitDays ? (node.profitRevenue - node.profitSpend) * PROFIT_MARGIN : null;
     default: return null;
   }
 }
