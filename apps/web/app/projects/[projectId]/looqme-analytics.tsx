@@ -5,7 +5,7 @@ import { CLIENT } from "@zvedeno/classification";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
-  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, setProfitFrom, PROFIT_FROM, adLink, metaStatus, googleStatus as toGoogleStatus, weakestStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, setProfitFrom, adLink, metaStatus, googleStatus as toGoogleStatus, weakestStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
   matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
@@ -657,7 +657,6 @@ export async function LooqmeAnalytics({ projectId, unified = false, query, share
                 return <th key={key} className="ktNum" title={columnHint(key)}>
                   <Link href={sortLink(key, active)}>{columnLabel(key)}{arrow(active)}</Link>
                   {key === "results" && <small className="ktThSub">{resultLabel ?? "різні за напрямами"}</small>}
-                  {key === "profit" && PROFIT_FROM && <small className="ktThSub">з {PROFIT_FROM.split("-").reverse().join(".")}</small>}
                 </th>;
               })}
             </tr>
