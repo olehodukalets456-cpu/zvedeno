@@ -220,6 +220,7 @@ test("profit = revenue − Meta spend, only from PROFIT_FROM", async () => {
     { ...base, date: "2026-11-02", spendUah: 80, revenueUah: 0 }
   ], ["month"]);
   assert.equal(r.metricValue(tree, "profit"), 70);
+  assert.equal(r.metricValue(tree, "netProfit"), 250 * 0.5 - 180);
   const oct = [...tree.children.values()].find((n) => n.label === "2026-10");
   assert.equal(r.metricValue(oct, "profit"), null);
   r.setProfitFrom(null);

@@ -104,7 +104,7 @@ export type Fact = {
 
 export type MetricKey =
   | "spend" | "impressions" | "clicks" | "ctr" | "cpc" | "cpm"
-  | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate" | "revenue" | "profit" | "roas";
+  | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate" | "revenue" | "profit" | "netProfit" | "roas";
 
 export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "spend", label: "Витрати", hint: "Витрати у валюті звіту (інша валюта — за курсом НБУ на дату витрати)" },
@@ -122,6 +122,7 @@ export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "holdRate", label: "Hold", hint: "ThruPlay / перегляди 3с" },
   { key: "revenue", label: "Дохід", hint: "Meta: цінність покупок на сайті (як «Значення, покупки» в Ads Manager)" },
   { key: "profit", label: "Прибуток", hint: "Дохід − витрати на рекламу Meta (без собівартості товару)" },
+  { key: "netProfit", label: "Чистий прибуток", hint: "Дохід × маржа − витрати на рекламу Meta" },
   { key: "roas", label: "ROAS", hint: "Дохід / витрати Meta" }
 ];
 
@@ -366,9 +367,9 @@ const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; m
 
 /** Columns opened by default for a direction (what the client tracks there). */
 export const DIRECTION_COLUMNS: Record<string, ColumnKey[]> = {
-  "utactic-cpa-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "profit", "roas", "ev:messaging", "ce:messaging"],
-  "utactic-cpa-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "profit", "roas", "ev:messaging", "ce:messaging"],
-  "utactic-sms": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:purchase", "ce:purchase", "revenue", "profit", "roas"],
+  "utactic-cpa-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "profit", "netProfit", "roas", "ev:messaging", "ce:messaging"],
+  "utactic-cpa-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "profit", "netProfit", "roas", "ev:messaging", "ce:messaging"],
+  "utactic-sms": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:purchase", "ce:purchase", "revenue", "profit", "netProfit", "roas"],
   "utactic-think-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:ig_follows", "ce:ig_follows", "ev:messaging", "ce:messaging"],
   "utactic-think-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:ig_follows", "ce:ig_follows", "ev:messaging", "ce:messaging"],
   "utactic-job": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa"],
@@ -450,6 +451,11 @@ export function setHistoryStart(date: string): void { if (/^\d{4}-\d{2}-\d{2}$/.
 export let PROFIT_FROM: string | null = null;
 export function setProfitFrom(date: string | null | undefined): void {
   PROFIT_FROM = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+}
+/** Share of revenue left after the cost of goods ("Чистий прибуток" = revenue × margin − ad spend). */
+export let PROFIT_MARGIN = 0.5;
+export function setProfitMargin(margin: number | null | undefined): void {
+  if (typeof margin === "number" && margin > 0 && margin <= 1) PROFIT_MARGIN = margin;
 }
 
 export function kyivDate(now = new Date()): string {
@@ -651,6 +657,7 @@ export function metricValue(node: Node, key: ColumnKey): number | null {
     case "revenue": return node.revenueUah;
     case "roas": return money === null ? null : ratio(node.revenueUah, node.spendBySource.meta);
     case "profit": return node.profitDays ? node.profitRevenue - node.profitSpend : null;
+    case "netProfit": return node.profitDays ? node.profitRevenue * PROFIT_MARGIN - node.profitSpend : null;
     default: return null;
   }
 }

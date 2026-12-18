@@ -24,6 +24,8 @@ export type ClientConfig = {
   historyStart: string;
   /** First day the "Прибуток" column counts (only for clients that track revenue). */
   profitFrom?: string;
+  /** Share of revenue left after the cost of goods, for "Чистий прибуток". */
+  profitMargin?: number;
   directions: ClientDirection[];
   classify: (campaignName: string) => string | null;
   /** Combined views shown next to the directions, e.g. all UA directions. */
@@ -71,6 +73,7 @@ const UTACTIC: ClientConfig = {
   metaAccountId: "act_476407419142155",
   historyStart: "2026-01-01",
   profitFrom: "2026-11-01",
+  profitMargin: 0.5,
   directions: [
     { key: "cpa-ua", name: "CPA · UA", slug: "utactic-cpa-ua", resultMetric: "action.offsite_conversion.fb_pixel_purchase", group: "UA" },
     { key: "cpa-en", name: "CPA · EN", slug: "utactic-cpa-en", resultMetric: "action.offsite_conversion.fb_pixel_purchase", group: "EN" },

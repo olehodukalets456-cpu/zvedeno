@@ -5,7 +5,7 @@ import { CLIENT } from "@zvedeno/classification";
 import { createDatabase, ensureCreativeImagesTable, ensureGoogleAdsTables } from "@zvedeno/database";
 import {
   DEFAULT_METRICS, DIM_LABELS, EVENTS, FILTER_FIELDS, FILTER_OPS, METRICS, PRESETS, VIDEO_METRICS,
-  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, setProfitFrom, adLink, metaStatus, googleStatus as toGoogleStatus, weakestStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
+  dateRange, defaultColumns, setDisplayCurrency, setHistoryStart, setProfitFrom, setProfitMargin, adLink, metaStatus, googleStatus as toGoogleStatus, weakestStatus, STATUS_LABELS, directionResult, metaRevenue, rowResult, eventLabel, filterToParam, formatMetric, googleEvents, kyivDate, leaves,
   matchesFilters, metaEvents, metricValue, optionalNumber, parseFilter, pivot, resolvePeriod, resultBreakdown, resultPartsLabel, rowResultParts, shiftDate,
   sortedChildren, videoFormat,
   type ColumnKey, type Dim, type Fact, type MetricKey, type Node
@@ -35,6 +35,7 @@ const SLUGS = new Set<string>(ORDER);
 setDisplayCurrency(CLIENT.currency === "USD" ? "$" : "₴");
 setHistoryStart(CLIENT.historyStart);
   setProfitFrom(CLIENT.profitFrom);
+  setProfitMargin(CLIENT.profitMargin);
 const GOOGLE_ONLY: Dim[] = ["keyword", "searchTerm"];
 const MAX_GROUPS = 4;
 const GROUP_PARAMS = ["group1", "group2", "group3", "group4"] as const;
@@ -130,7 +131,7 @@ function MetricCells({ node, columns }: { node: Node; columns: ColumnKey[] }) {
         {mixed && !parts && "—"}
       </td>;
     }
-    const negative = key === "profit" && (metricValue(node, key) ?? 0) < 0;
+    const negative = (key === "profit" || key === "netProfit") && (metricValue(node, key) ?? 0) < 0;
     return <td key={key} className={"ktNum" + (mixed ? " ktMixed" : "") + (zero ? " ktZero" : "") + (negative ? " ktNeg" : "")} title={title}>{formatMetric(node, key)}</td>;
   })}</>;
 }
