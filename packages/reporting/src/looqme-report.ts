@@ -104,7 +104,7 @@ export type Fact = {
 
 export type MetricKey =
   | "spend" | "impressions" | "clicks" | "ctr" | "cpc" | "cpm"
-  | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate" | "revenue" | "roas";
+  | "results" | "cr" | "cpa" | "views3s" | "hookRate" | "thruplays" | "holdRate" | "revenue" | "profit" | "roas";
 
 export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "spend", label: "Витрати", hint: "Витрати у валюті звіту (інша валюта — за курсом НБУ на дату витрати)" },
@@ -121,6 +121,7 @@ export const METRICS: Array<{ key: MetricKey; label: string; hint: string }> = [
   { key: "thruplays", label: "ThruPlay", hint: "Meta: перегляди до 15 с або до кінця" },
   { key: "holdRate", label: "Hold", hint: "ThruPlay / перегляди 3с" },
   { key: "revenue", label: "Дохід", hint: "Meta: цінність покупок на сайті (як «Значення, покупки» в Ads Manager)" },
+  { key: "profit", label: "Прибуток", hint: "Дохід − витрати на рекламу Meta (без собівартості товару)" },
   { key: "roas", label: "ROAS", hint: "Дохід / витрати Meta" }
 ];
 
@@ -365,9 +366,9 @@ const DIRECTION_RESULTS: Record<string, { label: string; candidates: string[]; m
 
 /** Columns opened by default for a direction (what the client tracks there). */
 export const DIRECTION_COLUMNS: Record<string, ColumnKey[]> = {
-  "utactic-cpa-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "roas", "ev:messaging", "ce:messaging"],
-  "utactic-cpa-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "roas", "ev:messaging", "ce:messaging"],
-  "utactic-sms": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:purchase", "ce:purchase", "revenue", "roas"],
+  "utactic-cpa-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "profit", "roas", "ev:messaging", "ce:messaging"],
+  "utactic-cpa-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "revenue", "profit", "roas", "ev:messaging", "ce:messaging"],
+  "utactic-sms": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:purchase", "ce:purchase", "revenue", "profit", "roas"],
   "utactic-think-ua": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:ig_follows", "ce:ig_follows", "ev:messaging", "ce:messaging"],
   "utactic-think-en": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa", "ev:ig_follows", "ce:ig_follows", "ev:messaging", "ce:messaging"],
   "utactic-job": ["spend", "impressions", "clicks", "ctr", "cpm", "results", "cpa"],
@@ -444,6 +445,12 @@ export function directionResult(slug: string, totals: Record<string, number>): D
 /** First day of data ("Увесь час"); each deployment sets its client's start. */
 export let HISTORY_START = "2026-11-01";
 export function setHistoryStart(date: string): void { if (/^\d{4}-\d{2}-\d{2}$/.test(date)) HISTORY_START = date; }
+
+/** "Прибуток" counts only days from this date (null = the column stays empty). */
+export let PROFIT_FROM: string | null = null;
+export function setProfitFrom(date: string | null | undefined): void {
+  PROFIT_FROM = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+}
 
 export function kyivDate(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
@@ -530,6 +537,10 @@ export type Node = {
   videoImpressions: number;
   thruplays: number;
   revenueUah: number;
+  /** Meta revenue and spend from PROFIT_FROM on (profit = revenue − spend). */
+  profitRevenue: number;
+  profitSpend: number;
+  profitDays: number;
   events: Map<string, number>;
   /** UAH spend per platform, so a Meta-only event is never priced with Google spend. */
   spendBySource: Record<Channel, number>;
@@ -541,7 +552,7 @@ function emptyNode(id: string, label: string, depth: number, dim: Dim | null): N
     id, label, depth, dim, image: null, link: null, linkRank: 0, status: null, sources: new Set(), count: 0,
     spendUah: 0, unconverted: new Map(), spendOriginal: new Map(),
     impressions: 0, clicks: 0, results: 0, resultTypes: new Map(), resultParts: new Map(),
-    views3s: 0, videoImpressions: 0, thruplays: 0, revenueUah: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
+    views3s: 0, videoImpressions: 0, thruplays: 0, revenueUah: 0, profitRevenue: 0, profitSpend: 0, profitDays: 0, events: new Map(), spendBySource: { meta: 0, google: 0 }, children: new Map()
   };
 }
 
@@ -561,6 +572,11 @@ function add(node: Node, fact: Fact): void {
   if (fact.views3s !== null) { node.views3s += fact.views3s; node.videoImpressions += fact.impressions; }
   if (fact.thruplays !== null) node.thruplays += fact.thruplays;
   node.revenueUah += fact.revenueUah ?? 0;
+  if (PROFIT_FROM && fact.source === "meta" && fact.date >= PROFIT_FROM && fact.spendUah !== null) {
+    node.profitRevenue += fact.revenueUah ?? 0;
+    node.profitSpend += fact.spendUah;
+    node.profitDays += 1;
+  }
   for (const [id, value] of Object.entries(fact.events ?? {})) node.events.set(id, (node.events.get(id) ?? 0) + value);
   if (!node.image && fact.image) node.image = fact.image;
   if (fact.link && (fact.linkRank ?? 0) > node.linkRank) { node.link = fact.link; node.linkRank = fact.linkRank ?? 0; }
@@ -634,6 +650,7 @@ export function metricValue(node: Node, key: ColumnKey): number | null {
     case "holdRate": return ratio(node.views3s ? node.thruplays * 100 : null, node.views3s);
     case "revenue": return node.revenueUah;
     case "roas": return money === null ? null : ratio(node.revenueUah, node.spendBySource.meta);
+    case "profit": return node.profitDays ? node.profitRevenue - node.profitSpend : null;
     default: return null;
   }
 }

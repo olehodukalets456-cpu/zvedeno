@@ -300,3 +300,4 @@ tr:has([data-toggle]) .ktLabel { cursor: pointer; }
 .ktNameIn > * { flex: none; }
 .ktNameIn > .ktLabel { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ktNameIn > .ktAdLink { margin-left: 8px; }
+.ktTable td.ktNum.ktNeg { color: #f07167; }

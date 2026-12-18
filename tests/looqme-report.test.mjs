@@ -209,3 +209,19 @@ test("statuses: Meta/Google mapping, creative is as alive as its best ad, groupa
   assert.equal([...tree.children.values()][0].status, "active");
   assert.equal(r.dimLabel({ ...base, creative: "A", adStatus: "issue" }, "status"), "Помилка");
 });
+
+test("profit = revenue − Meta spend, only from PROFIT_FROM", async () => {
+  const r = await import("../packages/reporting/src/looqme-report.ts");
+  r.setProfitFrom("2026-11-01");
+  const base = { source: "meta", account: "a", project: "P", campaign: "C", adGroup: "G", creative: "X", keyword: "", searchTerm: "", format: "", image: null, spend: 1, currency: "USD", impressions: 1, clicks: 0, results: 0, resultType: "x", views3s: null, thruplays: null };
+  const tree = r.pivot([
+    { ...base, date: "2026-10-31", spendUah: 100, revenueUah: 500 },
+    { ...base, date: "2026-11-01", spendUah: 100, revenueUah: 250 },
+    { ...base, date: "2026-11-02", spendUah: 80, revenueUah: 0 }
+  ], ["month"]);
+  assert.equal(r.metricValue(tree, "profit"), 70);
+  const oct = [...tree.children.values()].find((n) => n.label === "2026-10");
+  assert.equal(r.metricValue(oct, "profit"), null);
+  r.setProfitFrom(null);
+  assert.equal(r.metricValue(r.pivot([{ ...base, date: "2026-11-05", spendUah: 1, revenueUah: 2 }], ["month"]), "profit"), null);
+});
